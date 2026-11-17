@@ -92,6 +92,9 @@ SAFE_TO_KILL = {
 BEFORE_SEC = _f("DEX_BEFORE", 30)        # "before" average window
 VERIFY_WAIT_SEC = _f("DEX_VERIFY_WAIT", 30)  # wait after the action before judging
 SETTLE_SEC = _f("DEX_SETTLE", 3)         # ignore readings this soon after the action
+# An "approved" issue with no verdict this long after VERIFY_WAIT_SEC lost its verification
+# thread (the process exited); the agent then judges it from stored readings.
+RECOVER_GRACE_SEC = _f("DEX_RECOVER_GRACE", 60)
 IMPROVE_MIN_DROP_PCT = 15                # RAM must fall at least this many points
 TEMP_MIN_AGE_HOURS = 24                  # clear_temp only removes files older than this
 

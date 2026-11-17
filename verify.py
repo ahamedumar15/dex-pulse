@@ -12,6 +12,7 @@ Verdicts
   inconclusive  not enough data, or a partial change that proves nothing
 """
 import logging
+import threading
 import time
 from statistics import mean
 
@@ -85,18 +86,83 @@ def decide(issue_type: str, before: dict, after: dict) -> tuple[str, str]:
     return "inconclusive", f"no verification rule for {issue_type}"
 
 
+_finalise_lock = threading.Lock()
+
+
+def _finalise(issue_id: int, before: dict, after: dict, reason_prefix: str = "") -> dict | None:
+    """Decide and store the verdict once. None if the issue is no longer awaiting one."""
+    with _finalise_lock:
+        issue = db.get_issue(issue_id)
+        if issue is None or issue["status"] != "approved":
+            return None  # already verified (e.g. by the recovery sweep) or changed by a person
+        verdict, reason = decide(issue["type"], before, after)
+        reason = reason_prefix + reason
+        after["reason"] = reason
+        db.insert_verification(issue_id, before, after, verdict)
+        db.update_issue(issue_id, status=verdict)
+    log.info("Issue #%s verified: %s (%s)", issue_id, verdict, reason)
+    return {"verdict": verdict, "reason": reason, "before": before, "after": after}
+
+
 def run(issue_id: int, before: dict, action_ts: str) -> dict:
     """Wait, measure, decide, store, and add a plain-language summary."""
     time.sleep(config.VERIFY_WAIT_SEC)
-    after = capture_after(action_ts)
-    issue = db.get_issue(issue_id)
-    verdict, reason = decide(issue["type"], before, after)
-    after["reason"] = reason
-    db.insert_verification(issue_id, before, after, verdict)
-    db.update_issue(issue_id, status=verdict)
-    log.info("Issue #%s verified: %s (%s)", issue_id, verdict, reason)
+    verification = _finalise(issue_id, before, capture_after(action_ts))
+    if verification is None:
+        issue = db.get_issue(issue_id) or {}
+        return {"verdict": issue.get("status"), "reason": "already verified", "skipped": True}
+    return _add_summary(issue_id, verification)
 
-    verification = {"verdict": verdict, "reason": reason, "before": before, "after": after}
+
+# ---------------- recovery of interrupted verifications ----------------
+# approve() verifies in a background thread that sleeps VERIFY_WAIT_SEC. If that
+# process exits first, the issue would stay "approved" for ever, and because
+# "approved" counts as active, the rules would keep refreshing it instead of
+# opening a new issue. The sweep below finishes such verifications from the
+# readings stored in the database, so the verdict is still measured, never assumed.
+
+def _window(start_iso: str, end_iso: str) -> dict:
+    out = {k: _avg(db.values_between(sig, start_iso, end_iso)) for k, sig in SIGNALS.items()}
+    out["samples"] = len(db.values_between("memory_usage", start_iso, end_iso))
+    return out
+
+
+def recover_stale(_readings=None, now_iso: str | None = None) -> list[int]:
+    """Monitor listener: verify 'approved' issues whose verification thread was lost.
+
+    An issue is stale when its action ran more than VERIFY_WAIT_SEC + RECOVER_GRACE_SEC
+    ago. Returns the ids it finished.
+    """
+    now_iso = now_iso or db.now_iso()
+    finished = []
+    for issue in db.issues_with_status("approved"):
+        action = db.last_executed_action(issue["id"])
+        if action is None:
+            before, after = {"samples": 0}, {"samples": 0}
+            prefix = "Verification was interrupted and no executed action was found; "
+        else:
+            action_ts = action["ts"]
+            if db.iso_plus_seconds(action_ts, config.VERIFY_WAIT_SEC + config.RECOVER_GRACE_SEC) > now_iso:
+                continue  # its verification thread may still be running
+            before = _window(db.iso_plus_seconds(action_ts, -config.BEFORE_SEC), action_ts)
+            after = _window(db.iso_plus_seconds(action_ts, config.SETTLE_SEC),
+                            db.iso_plus_seconds(action_ts, config.VERIFY_WAIT_SEC + config.SAMPLE_INTERVAL_SEC))
+            prefix = "Verification was interrupted (the app closed); judged later from stored readings: "
+        after["recovered"] = True
+        verification = _finalise(issue["id"], before, after, prefix)
+        if verification is None:
+            continue
+        finished.append(issue["id"])
+        # The AI summary can take a while; keep it off the monitor thread.
+        threading.Thread(target=_add_summary, args=(issue["id"], verification),
+                         name=f"verify-summary-{issue['id']}", daemon=True).start()
+    return finished
+
+
+def _add_summary(issue_id: int, verification: dict) -> dict:
+    """Attach a plain-language summary of a stored verdict."""
+    issue = db.get_issue(issue_id)
+    verdict, reason = verification["verdict"], verification["reason"]
     try:
         summary = ai.summarise_outcome(issue, verification)
     except Exception as exc:  # summary is nice-to-have; the verdict is already stored

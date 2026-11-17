@@ -109,7 +109,7 @@ Done items get ticked here.
 - `collector.py` - psutil snapshot: cpu_usage, memory_usage (detail.top_processes), disk_free,
   network_latency (TCP connect), packet_loss, app_response_time (simulated, demo only), uptime.
 - `monitor.py` - background sampling thread, `get_monitor()`, listeners run after each snapshot.
-  Listener order: `rules.on_readings` -> `timing.apply` -> `actions.auto_propose`.
+  Listener order: `verify.recover_stale` -> `rules.on_readings` -> `timing.apply` -> `actions.auto_propose`.
 - `rules.py` - memory_pressure (warning/critical), slow_app (with correlation and ruled_out),
   network_trouble, low_disk, reported_issue; auto-clear; `check_my_experience(feedback_text)`.
   Evidence dict: summary, observations, top_process, likely_factors, ruled_out, feedback.
@@ -118,6 +118,9 @@ Done items get ticked here.
   `simulated_restart_app` (demo).
 - `verify.py` - 30 s before/after averages. Verdicts: improved (RAM < 85% and >= 15 points lower,
   app response < 3 s if measured), unresolved (reopens the issue), inconclusive.
+  `recover_stale` finishes verifications whose thread died with its process (an `approved` issue
+  older than VERIFY_WAIT + RECOVER_GRACE), judging them from stored readings; `_finalise` stores
+  a verdict only once.
 - `ai.py` - `recommend(issue)` and `summarise_outcome(issue, verification)`. Backends: `api_key`
   (tried first), Path A Entra WIF, Path B Claude Code CLI (dev only), rule-based fallback. Output is
   validated against the allow-list and stored in `issues.ai_summary_json`.

@@ -17,6 +17,7 @@ import db
 import preflight
 import rules
 import timing
+import verify
 from monitor import Monitor, get_monitor
 
 log = logging.getLogger("dex.agent")
@@ -57,6 +58,7 @@ def start(extra_listeners=()) -> tuple[Monitor, bool]:
         return m, False
     for fn in extra_listeners:
         m.add_listener(fn)
+    m.add_listener(verify.recover_stale)   # finish verifications lost when a process exited
     m.add_listener(rules.on_readings)      # detection after every snapshot
     m.add_listener(timing.apply)           # hold disruptive prompts during meetings
     m.add_listener(actions.auto_propose)   # new issues get a recommendation

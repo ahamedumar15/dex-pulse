@@ -272,6 +272,13 @@ def active_issue(issue_type: str) -> dict | None:
     return _row_to_issue(row) if row else None
 
 
+def issues_with_status(status: str) -> list[dict]:
+    """Every issue in one status, however old, oldest first."""
+    with connect() as conn:
+        rows = conn.execute("SELECT * FROM issues WHERE status = ? ORDER BY id", (status,)).fetchall()
+    return [_row_to_issue(r) for r in rows]
+
+
 def list_issues(since_minutes: float = 60, statuses: tuple[str, ...] | None = None) -> list[dict]:
     """Issues created or updated in the last N minutes, newest first."""
     sql = "SELECT * FROM issues WHERE updated_ts >= ?"
@@ -294,6 +301,17 @@ def values_since(signal_type: str, since_iso: str) -> list[float]:
     return [r["value"] for r in rows]
 
 
+def values_between(signal_type: str, start_iso: str, end_iso: str) -> list[float]:
+    """Non-null values of one signal with start <= ts < end, oldest first."""
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT value FROM metrics WHERE signal_type = ? AND ts >= ? AND ts < ? AND value IS NOT NULL "
+            "ORDER BY id",
+            (signal_type, start_iso, end_iso),
+        ).fetchall()
+    return [r["value"] for r in rows]
+
+
 def iso_plus_seconds(iso: str, seconds: float) -> str:
     t = datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) + timedelta(seconds=seconds)
     return t.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -311,6 +329,16 @@ def insert_action(issue_id: int | None, action: str, target: str | None, dry_run
              approved_by, result, rollback),
         )
         return cur.lastrowid
+
+
+def last_executed_action(issue_id: int) -> dict | None:
+    """The newest action for an issue that actually ran (result starts with 'executed')."""
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM actions WHERE issue_id = ? AND result LIKE 'executed%' ORDER BY id DESC LIMIT 1",
+            (issue_id,),
+        ).fetchone()
+    return dict(row) if row else None
 
 
 def list_actions(since_minutes: float = 120, issue_id: int | None = None) -> list[dict]:
