@@ -75,6 +75,17 @@ def decide(issue_type: str, before: dict, after: dict) -> tuple[str, str]:
             return "unresolved", f"{config.SIM_APP_NAME} still slow at {a_app} s"
         return "inconclusive", "app response changed too little to judge"
 
+    if issue_type == "high_cpu":
+        b, a = before.get("cpu_pct"), after.get("cpu_pct")
+        if b is None or a is None:
+            return "inconclusive", "CPU readings missing"
+        drop = b - a
+        if a < config.CPU_HIGH_PCT - config.HYSTERESIS_PCT and drop >= config.IMPROVE_MIN_DROP_PCT:
+            return "improved", f"CPU fell {drop:.1f} points to {a}%"
+        if a >= config.CPU_HIGH_PCT or drop < 5:
+            return "unresolved", f"CPU changed only {drop:.1f} points (now {a}%)"
+        return "inconclusive", f"CPU fell {drop:.1f} points; not enough to call it fixed"
+
     if issue_type == "low_disk":
         b, a = before.get("disk_free_pct"), after.get("disk_free_pct")
         if b is None or a is None:

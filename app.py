@@ -97,10 +97,13 @@ HEADLINE = {
     "slow_app": f"{config.SIM_APP_NAME} is responding slowly",
     "network_trouble": "Your network connection is unstable",
     "low_disk": "Your disk is nearly full",
+    "high_cpu": "Your processor has been very busy",
+    "long_uptime": "Your laptop hasn't been restarted in a while",
     "reported_issue": "You reported a problem; your device signals look normal",
 }
 # a likely factor (memory) leads the headline over its symptom (slow app)
-PRIORITY = {"memory_pressure": 0, "low_disk": 1, "network_trouble": 2, "slow_app": 3, "reported_issue": 4}
+PRIORITY = {"memory_pressure": 0, "high_cpu": 1, "low_disk": 2, "network_trouble": 3, "slow_app": 4,
+            "reported_issue": 5, "long_uptime": 6}
 ACTION_LABEL = actions.ACTION_LABEL
 
 
@@ -279,9 +282,16 @@ def investigation():
                 for k, (l, u) in labels.items() if obs.get(k) is not None]
         if rows:
             st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+        growing = ev.get("growing_process")
+        if growing:
+            st.markdown(f"Growing process: **{growing['name']}** (+{growing['grew_mb']} MB in "
+                        f"{growing['over_sec']} s, now {growing['rss_mb']:.0f} MB)")
         top = ev.get("top_process")
-        if top:
+        if top and (not growing or top["pid"] != growing["pid"]):
             st.markdown(f"Heaviest process: **{top['name']}** ({top['rss_mb']:.0f} MB)")
+        cpu = ev.get("top_cpu_process")
+        if cpu:
+            st.markdown(f"Busiest process: **{cpu['name']}** ({cpu['cpu_pct']:g}% of total CPU)")
         st.markdown("**What probably contributes**")
         st.write("\n".join(f"- {f}" for f in ev.get("likely_factors") or ["Nothing specific identified"]))
         st.markdown("**What we ruled out**")

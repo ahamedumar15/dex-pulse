@@ -11,6 +11,8 @@ WEIGHTS = {"Device": 0.35, "Apps": 0.30, "Network": 0.20, "Your feedback": 0.15}
 COMPONENT_OF = {
     "memory_pressure": "Device",
     "low_disk": "Device",
+    "high_cpu": "Device",
+    "long_uptime": "Device",
     "slow_app": "Apps",
     "network_trouble": "Network",
     "reported_issue": "Your feedback",

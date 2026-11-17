@@ -73,7 +73,13 @@ APP_SLOW_SEC = _f("DEX_APP_SLOW", 3.0)         # collaboration app considered sl
 LATENCY_WARN_MS = _f("DEX_LATENCY_WARN", 200)  # network trouble
 LOSS_WARN_PCT = _f("DEX_LOSS_WARN", 5)
 DISK_WARN_FREE_PCT = _f("DEX_DISK_WARN", 10)   # low disk
-CPU_HIGH_PCT = _f("DEX_CPU_HIGH", 90)          # used only as a contributing factor
+CPU_HIGH_PCT = _f("DEX_CPU_HIGH", 90)          # high_cpu issue; also a contributing factor
+CPU_SUSTAIN_SEC = _f("DEX_CPU_SUSTAIN", 60)    # CPU must stay high this long (short spikes are normal)
+UPTIME_WARN_DAYS = _f("DEX_UPTIME_WARN_DAYS", 7)  # long_uptime issue: suggest a restart
+# Leak evidence: a process that grew by at least LEAK_MIN_GROWTH_MB within
+# LEAK_WINDOW_SEC is named as the likely factor ahead of the merely largest one.
+LEAK_WINDOW_SEC = _f("DEX_LEAK_WINDOW", 120)
+LEAK_MIN_GROWTH_MB = _f("DEX_LEAK_MIN_GROWTH_MB", 200)
 
 SUSTAIN_SEC = _f("DEX_SUSTAIN", 30)            # a condition must hold this long
 CLEAR_SEC = _f("DEX_CLEAR", 15)                # healthy this long -> issue cleared on its own

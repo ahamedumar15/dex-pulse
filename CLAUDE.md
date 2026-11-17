@@ -106,13 +106,18 @@ Done items get ticked here.
 - `config.py` - all settings and thresholds, env-overridable; loads `.env` (real env vars win).
 - `db.py` - SQLite (WAL). Tables: metrics, feedback, issues, actions, verifications.
   Issue statuses: open, deferred, approved, rejected, improved, unresolved, inconclusive, cleared.
-- `collector.py` - psutil snapshot: cpu_usage, memory_usage (detail.top_processes), disk_free,
+- `collector.py` - psutil snapshot: cpu_usage (detail.top_processes: CPU summed per program name,
+  normalised to the whole machine), memory_usage (detail.top_processes per pid), disk_free,
   network_latency (TCP connect), packet_loss, app_response_time (simulated, demo only), uptime.
 - `monitor.py` - background sampling thread, `get_monitor()`, listeners run after each snapshot.
   Listener order: `verify.recover_stale` -> `rules.on_readings` -> `timing.apply` -> `actions.auto_propose`.
 - `rules.py` - memory_pressure (warning/critical), slow_app (with correlation and ruled_out),
-  network_trouble, low_disk, reported_issue; auto-clear; `check_my_experience(feedback_text)`.
-  Evidence dict: summary, observations, top_process, likely_factors, ruled_out, feedback.
+  network_trouble, low_disk, high_cpu (CPU_SUSTAIN_SEC, busiest programs), long_uptime (info,
+  advice only), reported_issue; auto-clear; `check_my_experience(feedback_text)`.
+  Evidence dict: summary, observations, top_process, growing_process, likely_factors, ruled_out,
+  feedback (high_cpu: top_cpu_process, cpu_hogs). `growing_process` = the still-running process
+  that grew most (>= LEAK_MIN_GROWTH_MB over LEAK_WINDOW_SEC); it leads the likely factors and is
+  preferred over the merely largest process when picking what to end.
 - `actions.py` - allow-list, `dry_run`, `approve`/`reject`, audit log; `approve(...,
   wait_for_verdict=False)` verifies in a thread. Actions: `end_process`, `clear_temp`,
   `simulated_restart_app` (demo).

@@ -9,12 +9,15 @@ Issue types
 - slow_app         simulated collaboration-app response above APP_SLOW_SEC, sustained
 - network_trouble  latency or packet loss above threshold, sustained
 - low_disk         free disk below DISK_WARN_FREE_PCT
+- high_cpu         total CPU above CPU_HIGH_PCT for CPU_SUSTAIN_SEC, with the busiest processes
+- long_uptime      not restarted for UPTIME_WARN_DAYS (info: advice only, no automatic action)
 - reported_issue   employee feedback with no matching technical signal
 
 An issue stays open until it is fixed (Feature 3) or the condition clears on
 its own for CLEAR_SEC, in which case its status becomes "cleared".
 """
 import logging
+from datetime import datetime
 from statistics import mean
 
 import config
@@ -58,6 +61,59 @@ def _top_process() -> dict | None:
     latest = db.latest_metrics().get("memory_usage")
     procs = (latest or {}).get("detail", {}).get("top_processes") or []
     return procs[0] if procs else None
+
+
+def _seconds_between(a_iso: str, b_iso: str) -> float:
+    fmt = "%Y-%m-%dT%H:%M:%SZ"
+    return (datetime.strptime(b_iso, fmt) - datetime.strptime(a_iso, fmt)).total_seconds()
+
+
+def _growing_process() -> dict | None:
+    """The still-running process whose memory grew most over LEAK_WINDOW_SEC, if it grew enough.
+
+    Uses the top-process lists already stored with every memory reading. A process
+    that entered the list part-way through is measured from its first sighting, so
+    growth is never overstated.
+    """
+    history = db.get_history("memory_usage", config.LEAK_WINDOW_SEC / 60)
+    if len(history) < 2:
+        return None
+    seen: dict[int, dict] = {}  # pid -> first/last sighting
+    for row in history:
+        for p in (row.get("detail") or {}).get("top_processes") or []:
+            s = seen.setdefault(p["pid"], {"name": p["name"], "first_ts": row["ts"], "first_mb": p["rss_mb"]})
+            s.update(last_ts=row["ts"], last_mb=p["rss_mb"])
+    running = {p["pid"] for p in (history[-1].get("detail") or {}).get("top_processes") or []}
+    best = None
+    for pid, s in seen.items():
+        if pid not in running or s["first_ts"] == s["last_ts"]:
+            continue
+        grew = s["last_mb"] - s["first_mb"]
+        if grew >= config.LEAK_MIN_GROWTH_MB and (best is None or grew > best["grew_mb"]):
+            best = {"pid": pid, "name": s["name"], "grew_mb": round(grew),
+                    "over_sec": int(_seconds_between(s["first_ts"], s["last_ts"])),
+                    "rss_mb": s["last_mb"]}
+    return best
+
+
+def _cpu_hogs(seconds: float, n: int = 3) -> list[dict]:
+    """Programs (grouped by name) with the highest average CPU over the window.
+
+    Samples where a program was not in the top list count as 0, so this never overstates.
+    """
+    history = db.get_history("cpu_usage", seconds / 60)
+    if not history:
+        return []
+    totals: dict[str, dict] = {}
+    for row in history:
+        for p in (row.get("detail") or {}).get("top_processes") or []:
+            t = totals.setdefault(p["name"], {"name": p["name"], "sum": 0.0, "processes": 0})
+            t["sum"] += p.get("cpu_pct") or 0.0
+            t["processes"] = max(t["processes"], p.get("processes", 1))
+    hogs = [{"name": t["name"], "cpu_pct": round(t["sum"] / len(history), 1), "processes": t["processes"]}
+            for t in totals.values()]
+    hogs = [h for h in hogs if h["cpu_pct"] >= 5]
+    return sorted(hogs, key=lambda h: h["cpu_pct"], reverse=True)[:n]
 
 
 def _recent_feedback() -> list[str]:
@@ -113,6 +169,17 @@ def _ruled_out_for_memory() -> list[str]:
     return out
 
 
+def _memory_factors(top: dict | None, growing: dict | None) -> list[str]:
+    """Growth is stronger evidence than size: a large app is not necessarily leaking."""
+    factors = []
+    if growing:
+        factors.append(f"{growing['name']} grew by {growing['grew_mb']} MB in {growing['over_sec']} s "
+                       f"(now {growing['rss_mb']:.0f} MB); steady growth can indicate a memory leak")
+    if top and (not growing or top["pid"] != growing["pid"]):
+        factors.append(f"{top['name']} is using the most memory ({top['rss_mb']:.0f} MB)")
+    return factors
+
+
 # ---------- rules ----------
 
 def check_memory() -> None:
@@ -120,16 +187,20 @@ def check_memory() -> None:
     if hot:
         critical = _sustained_above("memory_usage", config.RAM_CRIT_PCT, seconds=config.SAMPLE_INTERVAL_SEC * 2)
         top = _top_process()
+        growing = _growing_process()
         avg_ram = round(mean(hot), 1)
         summary = f"RAM averaged {avg_ram}% for {int(config.SUSTAIN_SEC)} s"
-        if top:
+        if growing:
+            summary += f"; {growing['name']} grew by {growing['grew_mb']} MB in {growing['over_sec']} s"
+        elif top:
             summary += f"; top process {top['name']} uses {top['rss_mb']:.0f} MB"
         _raise_or_refresh("memory_pressure", "critical" if critical else "warning", {
             "summary": summary,
             "observations": _snapshot_observations(),
             "threshold": {"ram_warn_pct": config.RAM_WARN_PCT, "ram_crit_pct": config.RAM_CRIT_PCT},
             "top_process": top,
-            "likely_factors": [f"{top['name']} is using the most memory"] if top else [],
+            "growing_process": growing,
+            "likely_factors": _memory_factors(top, growing),
             "ruled_out": _ruled_out_for_memory(),
             "feedback": _recent_feedback(),
         })
@@ -165,6 +236,7 @@ def check_slow_app() -> None:
             "simulated": True,
             "observations": obs,
             "top_process": _top_process(),
+            "growing_process": _growing_process(),
             "likely_factors": factors,
             "ruled_out": ruled_out,
             "feedback": _recent_feedback(),
@@ -209,7 +281,55 @@ def check_disk() -> None:
                           "free disk back above threshold")
 
 
-RULES = [check_memory, check_slow_app, check_network, check_disk]
+def _n_procs(hog: dict) -> str:
+    return f" ({hog['processes']} processes)" if hog.get("processes", 1) > 1 else ""
+
+
+def check_cpu() -> None:
+    hot = _sustained_above("cpu_usage", config.CPU_HIGH_PCT, config.CPU_SUSTAIN_SEC)
+    if hot:
+        hogs = _cpu_hogs(config.CPU_SUSTAIN_SEC)
+        obs = _snapshot_observations()
+        summary = f"CPU averaged {round(mean(hot), 1)}% for {int(config.CPU_SUSTAIN_SEC)} s"
+        if hogs:
+            summary += f"; {hogs[0]['name']} averaged {hogs[0]['cpu_pct']}%"
+        ruled_out = []
+        if obs["ram_pct"] is not None and obs["ram_pct"] < config.RAM_WARN_PCT:
+            ruled_out.append(f"Memory is not under pressure ({obs['ram_pct']}%)")
+        _raise_or_refresh("high_cpu", "warning", {
+            "summary": summary,
+            "observations": obs,
+            "top_cpu_process": hogs[0] if hogs else None,
+            "cpu_hogs": hogs,
+            "likely_factors": [f"{h['name']}{_n_procs(h)} averaged {h['cpu_pct']}% of total CPU" for h in hogs],
+            "ruled_out": ruled_out,
+            "feedback": _recent_feedback(),
+        })
+    else:
+        clear_line = config.CPU_HIGH_PCT - config.HYSTERESIS_PCT
+        _clear_if_healthy("high_cpu", bool(_sustained_below("cpu_usage", clear_line, config.CLEAR_SEC)),
+                          f"CPU stayed below {clear_line}% for {int(config.CLEAR_SEC)} s")
+
+
+def check_uptime() -> None:
+    latest = db.latest_metrics().get("uptime")
+    if not latest or latest["value"] is None:
+        return
+    days = latest["value"] / 24
+    if days >= config.UPTIME_WARN_DAYS:
+        _raise_or_refresh("long_uptime", "info", {
+            "summary": f"Not restarted for {days:.0f} days",
+            "observations": {"uptime_days": round(days, 1), "threshold_days": config.UPTIME_WARN_DAYS},
+            "likely_factors": ["Updates often wait for a restart, and background processes and memory "
+                               "use tend to build up over a long uptime"],
+            "ruled_out": [],
+            "feedback": [],
+        })
+    else:
+        _clear_if_healthy("long_uptime", True, "device was restarted")
+
+
+RULES = [check_memory, check_slow_app, check_network, check_disk, check_cpu, check_uptime]
 
 
 def evaluate() -> None:
@@ -238,7 +358,8 @@ def check_my_experience(feedback_text: str | None = None) -> dict:
         db.insert_feedback(feedback_text)
     evaluate()
     active = db.list_issues(since_minutes=60, statuses=db.ACTIVE_STATUSES)
-    technical = [i for i in active if i["type"] != "reported_issue"]
+    # long_uptime is advice, not a measurement of the slowness the employee reports
+    technical = [i for i in active if i["type"] not in ("reported_issue", "long_uptime")]
     if feedback_text and not technical:
         obs = _snapshot_observations()
         issue_id = _raise_or_refresh("reported_issue", "info", {

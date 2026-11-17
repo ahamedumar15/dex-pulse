@@ -27,24 +27,61 @@ def _process_label(info: dict) -> str:
     return name
 
 
-def top_processes(n: int = config.TOP_PROCESS_COUNT) -> list[dict]:
-    """The n processes using the most memory."""
+_CPU_COUNT = psutil.cpu_count() or 1
+_IDLE_NAMES = {"system idle process", "idle"}  # not real load
+
+
+def _all_processes(with_cpu: bool = False) -> list[dict]:
+    """Name, memory and (optionally) CPU of every readable process.
+
+    Per-process CPU comes from psutil's cached Process objects: each value covers the
+    time since the previous call, so the first call after start-up reads 0. It is
+    divided by the core count so 100% means the whole machine, like cpu_usage.
+    """
+    attrs = ["pid", "name", "cmdline", "memory_info", "memory_percent"] + (["cpu_percent"] if with_cpu else [])
     procs = []
-    for p in psutil.process_iter(["pid", "name", "cmdline", "memory_info", "memory_percent"]):
+    for p in psutil.process_iter(attrs):
         try:
             info = p.info
             if info.get("memory_info") is None:
                 continue
-            procs.append({
+            row = {
                 "pid": info["pid"],
                 "name": _process_label(info),
                 "rss_mb": round(info["memory_info"].rss / 1024 / 1024, 1),
                 "mem_pct": round(info.get("memory_percent") or 0.0, 1),
-            })
+            }
+            if with_cpu:
+                idle = info["pid"] == 0 or row["name"].lower() in _IDLE_NAMES
+                row["cpu_pct"] = 0.0 if idle else round((info.get("cpu_percent") or 0.0) / _CPU_COUNT, 1)
+            procs.append(row)
         except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
             continue
-    procs.sort(key=lambda x: x["rss_mb"], reverse=True)
-    return procs[:n]
+    return procs
+
+
+def top_processes(n: int = config.TOP_PROCESS_COUNT) -> list[dict]:
+    """The n processes using the most memory."""
+    return sorted(_all_processes(), key=lambda x: x["rss_mb"], reverse=True)[:n]
+
+
+def _top(procs: list[dict], key: str, n: int = config.TOP_PROCESS_COUNT) -> list[dict]:
+    return sorted(procs, key=lambda x: x[key], reverse=True)[:n]
+
+
+def _top_cpu_by_name(procs: list[dict], n: int = config.TOP_PROCESS_COUNT) -> list[dict]:
+    """CPU summed per program name: browsers and Teams spread load over many processes.
+
+    Grouping by name also matches end_process, which ends every process with that name.
+    """
+    groups: dict[str, dict] = {}
+    for p in procs:
+        g = groups.setdefault(p["name"], {"name": p["name"], "cpu_pct": 0.0, "processes": 0})
+        g["cpu_pct"] += p["cpu_pct"]
+        g["processes"] += 1
+    for g in groups.values():
+        g["cpu_pct"] = round(min(g["cpu_pct"], 100.0), 1)
+    return _top(list(groups.values()), "cpu_pct", n)
 
 
 def measure_latency(attempts: int = 3) -> tuple[float | None, float]:
@@ -79,17 +116,20 @@ def collect_snapshot() -> list[dict]:
     disk = psutil.disk_usage(os.path.abspath(os.sep))
     latency_ms, loss_pct = measure_latency()
     uptime_h = (time.time() - psutil.boot_time()) / 3600
+    procs = _all_processes(with_cpu=True)
 
     def reading(signal, value, unit, detail=None, source="endpoint-agent"):
         return {"ts": ts, "signal_type": signal, "value": value, "unit": unit,
                 "detail": detail, "source": source}
 
     return [
-        reading("cpu_usage", psutil.cpu_percent(interval=None), "%"),
+        reading("cpu_usage", psutil.cpu_percent(interval=None), "%",
+                {"top_processes": _top_cpu_by_name(procs)}),
         reading("memory_usage", mem.percent, "%",
                 {"used_gb": round(mem.used / 1024**3, 2),
                  "total_gb": round(mem.total / 1024**3, 2),
-                 "top_processes": top_processes()}),
+                 "top_processes": [{k: p[k] for k in ("pid", "name", "rss_mb", "mem_pct")}
+                                   for p in _top(procs, "rss_mb")]}),
         reading("disk_free", round(100 - disk.percent, 1), "%",
                 {"free_gb": round(disk.free / 1024**3, 1)}),
         reading("network_latency", latency_ms, "ms",

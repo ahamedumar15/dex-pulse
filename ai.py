@@ -48,7 +48,11 @@ Recommend exactly one action from this allow-list:
 - clear_temp: remove old temporary files (only for low disk).
 - simulated_restart_app: simulated restart of the collaboration app (demo only).
 - none: no safe automatic action; explain what the employee or IT should check.
-If the heaviest process is not in safe_to_kill, choose "none" and suggest the employee closes it themselves.
+If evidence.growing_process is present, it grew steadily during the window: treat it as a stronger
+likely factor than the merely largest process (top_process).
+If the process you would end is not in safe_to_kill, choose "none" and suggest the employee closes it themselves.
+For high_cpu, the busiest processes are in evidence.cpu_hogs.
+For long_uptime, choose "none" and suggest restarting at a convenient time (save work first).
 employee_message: one or two friendly sentences for the employee, no jargon.
 Respond with JSON only, matching the schema. No markdown."""
 
@@ -248,16 +252,36 @@ def _rules_recommend(issue: dict) -> dict:
         "action_target": None,
         "employee_message": "We noticed something affecting your device and are looking into it.",
     }
+    growing = ev.get("growing_process") or {}
     memory_related = issue["type"] == "memory_pressure" or any("Memory" in f for f in factors)
-    if issue["type"] in ("memory_pressure", "slow_app") and memory_related and top_name:
-        if top_name in config.SAFE_TO_KILL:
-            rec.update(recommended_action="end_process", action_target=top.get("name"),
-                       employee_message=f"{top.get('name')} is using a lot of memory. Ending it should speed things up.")
+    if issue["type"] in ("memory_pressure", "slow_app") and memory_related and (top_name or growing):
+        # a process that kept growing is the stronger lead; the largest one is the fallback
+        suspects = [p for p in (growing, top) if p.get("name")]
+        safe = next((p for p in suspects if p["name"].lower() in config.SAFE_TO_KILL), None)
+        def how(p):
+            return "keeps using more memory" if p is growing else "is using a lot of memory"
+        if safe:
+            rec.update(recommended_action="end_process", action_target=safe["name"],
+                       employee_message=f"{safe['name']} {how(safe)}. Ending it should speed things up.")
         else:
-            rec["employee_message"] = (f"{top.get('name')} is using the most memory. "
-                                       "Consider saving your work and closing it.")
+            lead = suspects[0]
+            rec["employee_message"] = f"{lead['name']} {how(lead)}. Consider saving your work and closing it."
         rec["alternatives"] = ["Another background app may be contributing",
                                "The app itself may be slow on the server side"]
+    elif issue["type"] == "high_cpu":
+        hog = ev.get("top_cpu_process") or {}
+        if hog.get("name") and hog["name"].lower() in config.SAFE_TO_KILL:
+            rec.update(recommended_action="end_process", action_target=hog["name"],
+                       employee_message=f"{hog['name']} is keeping the processor busy. Ending it should help.")
+        elif hog.get("name"):
+            rec["employee_message"] = (f"{hog['name']} is keeping the processor busy. "
+                                       "If you don't need it right now, save your work and close it.")
+        else:
+            rec["employee_message"] = "Your processor has been very busy for a while."
+        rec["alternatives"] = ["A scheduled scan or update may be running briefly"]
+    elif issue["type"] == "long_uptime":
+        rec["employee_message"] = ("Your laptop hasn't been restarted in a while. Restarting at a convenient "
+                                   "time (after saving your work) lets updates finish and frees resources.")
     elif issue["type"] == "slow_app":
         rec.update(recommended_action="simulated_restart_app",
                    employee_message="Restarting the app may help.")
