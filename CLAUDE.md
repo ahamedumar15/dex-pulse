@@ -1,115 +1,170 @@
 # DEX Pulse - project context for Claude Code
 
-Hackathon prototype (Code Crunch | ExperienceOps, Digital Employee Experience).
-A background agent on the employee's laptop that observes device/app signals, detects friction,
-explains it with Claude, fixes it with human approval at a sensible moment, and verifies the outcome.
+DEX Pulse is a Digital Employee Experience agent that runs **locally on each employee's laptop**.
+It observes device and app signals, detects friction, explains it with Claude, fixes it with human
+approval at a sensible moment, and verifies the outcome.
 Lifecycle: Observe -> Understand -> Act -> Verify.
 
-## Working agreement
-- Build ONE feature at a time. When a feature is finished and tested, stop, summarise it, and
-  ask the user for approval before starting the next one.
-- Test every feature end to end before reporting it done (use `leaky.py` to create memory pressure;
-  thresholds can be lowered with env vars, e.g. `DEX_SAMPLE_INTERVAL=1 DEX_SUSTAIN=4 DEX_RAM_WARN=60`).
-- Commit after each approved feature with a message like `Feature N: <name> - <summary>`.
-- Keep it Python, simple and cross-platform (the demo laptop is likely Windows).
+**Stage: moving from hackathon prototype to production.** The six prototype features work end to
+end. The job now is hardening: tests, CI, safety, reliability, packaging and a clear split between
+production behaviour and demo-only code. Production code must meet the bar below, not the
+hackathon bar.
 
-## Non-negotiable rules (from the hackathon guide)
+## Production decisions (agreed)
+- **Deployment: local, one device per install.** The agent, dashboard and desktop assistant all run
+  on the employee's own laptop. Data stays on the device. There is no central server, no fleet
+  telemetry and no outbound data except the Claude API call. Don't add networked services or remote
+  data collection without an explicit decision.
+- **Demo code stays, behind demo mode.** It is off by default and on only with `DEX_DEMO=1`.
+  See "Demo mode" below.
+- **Claude backends in production: `api_key` and Entra Workload Identity Federation (Path A)**, plus
+  the rule-based fallback. The Claude Code CLI backend (Path B) is for development only and must
+  not be selectable in a production build.
+- **Testing: pytest and CI.** Every change ships with automated tests that run in CI.
+  Agent and UI flows also get a manual end-to-end check.
+
+## Working agreement
+- Work on one change at a time. Plan it, build it, test it, then summarise it and ask for approval
+  before starting the next one.
+- Every change needs:
+  - pytest tests covering the new behaviour and its failure paths (unit tests, plus an integration
+    test when it crosses modules: monitor -> rules -> actions -> verify);
+  - a passing local test run (`pytest`) before it is reported as done;
+  - a manual end-to-end check for agent, dashboard or desktop changes (demo mode with `leaky.py`
+    is fine for that; see Testing).
+- Report outcomes honestly. If a test fails or a step was skipped, say so with the output.
+- Git: Claude does not stage, commit or push (see the global rules). When a change is ready,
+  suggest a commit message (`<type>: <summary>`, e.g. `feat: add retry to api_key backend`) and a
+  branch name (`feature/<slug>`, `fix/<slug>`). The user commits.
+- Keep it Python, simple and cross-platform. **Windows is the primary target**, then macOS and Linux.
+- Don't widen scope. Prefer small, reviewable diffs over rewrites.
+
+## Non-negotiable rules
+These carry over from the hackathon guide and still apply in production.
 - Deterministic code decides thresholds, executes actions and computes verdicts. Claude only
   explains, recommends from a fixed list, and summarises measured results.
-- Never claim a proven root cause: say "likely contributing factor"; list what was ruled out.
-- Every action: allow-list only, dry-run preview first, human Approve/Reject, logged in `actions`
-  (time, approver, result, rollback). The chat can propose but NEVER execute.
-- Verify with measured before/after signals, never assume success.
+- Never claim a proven root cause: say "likely contributing factor" and list what was ruled out.
+- Every action is allow-list only, gets a dry-run preview first, needs a human Approve/Reject, and is
+  logged in `actions` (time, approver, result, rollback). The chat can propose but NEVER execute.
+  Reject any action Claude suggests that is not on the allow-list.
+- Verify with measured before/after signals. Never assume success.
 - Privacy: performance counters and process names only. No keystrokes, screenshots, window titles,
-  message contents, files or browsing data. Pseudonymous device id. Calendar = busy/free only.
-- Never commit an API key. `ANTHROPIC_API_KEY` lives only in the gitignored `.env` (or the
-  environment); the `api_key` backend in `ai.py` uses it. OAuth paths (WIF, Claude Code) still work.
+  message contents, files or browsing data. Use a pseudonymous device id. Calendar is busy/free only.
+  Don't send anything to Claude beyond what the evidence dict needs.
+- Secrets: never commit an API key. `ANTHROPIC_API_KEY` lives only in the environment or the
+  gitignored `.env`. Prefer Entra WIF (no static key) for managed deployments.
+  Never log secrets or tokens.
 
-## Status
-- [x] Feature 1: Observe - `db.py`, `collector.py`, `monitor.py`, `leaky.py`, `config.py`
-- [x] Feature 2: Detect - `rules.py`, `run_agent.py`
-- [x] Feature 3: Act and verify, with AI recommendation and outcome summary - `actions.py`, `verify.py`, `ai.py`, `act.py`
-- [x] Feature 4: Dashboard (Streamlit) - `app.py`, `score.py`, `.streamlit/config.toml`
-- [x] Feature 5: Chat with tools - `chat.py`, sidebar of `app.py`
-- [x] Feature 6: Meeting-aware timing - `timing.py`, `calendar.json`, sidebar demo-meeting buttons
+## Production quality bar
+- **Safety first.** `SAFE_TO_KILL` must never include system or security processes. In production
+  (demo mode off) `leaky.py` must not be on the allow-list. `clear_temp` touches the user temp
+  dir only. Every new action needs a dry run, a rollback note and tests that prove unsafe
+  input is blocked without side effects.
+- **Fail safe.** Any AI error or timeout falls back to the rule-based path. Any collector error
+  skips that signal and records it as missing ("inconclusive" beats a wrong verdict). The monitor
+  thread must survive exceptions in its listeners.
+- **Config.** All settings live in `config.py`, can be overridden by env vars, and are validated at
+  startup (the preflight check). Invalid config fails loudly with a clear message.
+- **Logging.** Use the `logging` module (no `print` in library code). Include no secrets and no
+  personal data beyond what the privacy rules allow.
+- **Data.** SQLite (WAL) in a per-user location. Schema changes need a migration path for existing
+  databases, and retention/pruning so the DB doesn't grow without bound.
+- **Single instance.** Only one process monitors (localhost port lock in `agent.py`). Keep it that way.
+- **Dependencies.** Pin versions in `requirements.txt`. Dev-only tools (pytest, pyinstaller, lint)
+  go in `requirements-dev.txt`.
+- **Packaging.** Windows build with PyInstaller (`DEXPulse.spec`). The build must not include
+  `.env`, the database, `leaky.py` or Path B.
 
-All six planned features are built. Next: demo rehearsal, slides, limitations; optional extras.
-- [x] Extra: desktop assistant - `desktop.py`, `desktop_ui/` (pywebview: round always-on-top bot button
-  toggles a chat window; Approve/Reject cards). `agent.py`: only one process monitors (localhost port lock).
-  Claude backend `api_key` (ANTHROPIC_API_KEY in gitignored `.env`) is tried first.
+## Demo mode (`DEX_DEMO=1`)
+Demo-only pieces must be gated by demo mode, clearly labelled in the UI, and absent from the
+default production behaviour:
+- `leaky.py` (memory-leak generator) and its place in `SAFE_TO_KILL`;
+- the simulated Teams `app_response_time` signal (`collector.simulated_app_response`);
+- the `simulated_restart_app` action;
+- `calendar.json` as a stand-in for a real busy/free calendar source;
+- the sidebar demo-meeting buttons, "Demo readiness", "Guided demo" and "Clear demo data";
+- the Claude Code CLI backend (Path B), which is development only.
+
+In production, a signal that isn't measured is reported as unavailable, never faked.
+
+## Production gaps (to do)
+Done items get ticked here.
+- [ ] `DEX_DEMO` flag in `config.py`; gate every demo piece listed above.
+- [ ] Remove Path B from production backend selection (dev/demo only).
+- [ ] Move tests to pytest (currently `unittest` in `tests/test_production.py`); add pytest to
+      `requirements-dev.txt`; cover rules, actions (allow-list, dry run, approve/reject), verify
+      verdicts, ai fallback and validation, timing, chat (propose-only), db.
+- [ ] CI (GitHub Actions): install deps, run pytest on Windows (plus Linux), fail on test failure.
+- [ ] Real calendar busy/free source (e.g. Microsoft Graph free/busy), still busy/free only.
+- [ ] Real app-responsiveness signal to replace the simulated one, or report it as unavailable.
+- [ ] Per-user data directory for the DB; schema migrations; data retention.
+- [ ] Structured logging; replace `print` calls in library code.
+- [ ] Autostart at login and a clean shutdown for the agent; packaged Windows build verified.
+- [ ] Pin dependency versions.
 
 ## Architecture (what exists)
-- `config.py` - all settings and thresholds, env-overridable.
+- `config.py` - all settings and thresholds, env-overridable; loads `.env` (real env vars win).
 - `db.py` - SQLite (WAL). Tables: metrics, feedback, issues, actions, verifications.
-  Helpers: insert_metrics, latest_metrics, get_history, average, window_values, insert_feedback,
-  recent_feedback, create_issue, update_issue, get_issue, active_issue, list_issues.
   Issue statuses: open, deferred, approved, rejected, improved, unresolved, inconclusive, cleared.
 - `collector.py` - psutil snapshot: cpu_usage, memory_usage (detail.top_processes), disk_free,
-  network_latency (TCP connect), packet_loss, app_response_time (SIMULATED Teams, rises with RAM), uptime.
-- `monitor.py` - background thread, `get_monitor()`, listeners run after each snapshot.
-- `rules.py` - memory_pressure (warning/critical), slow_app (with correlation + ruled_out),
+  network_latency (TCP connect), packet_loss, app_response_time (simulated, demo only), uptime.
+- `monitor.py` - background sampling thread, `get_monitor()`, listeners run after each snapshot.
+  Listener order: `rules.on_readings` -> `timing.apply` -> `actions.auto_propose`.
+- `rules.py` - memory_pressure (warning/critical), slow_app (with correlation and ruled_out),
   network_trouble, low_disk, reported_issue; auto-clear; `check_my_experience(feedback_text)`.
   Evidence dict: summary, observations, top_process, likely_factors, ruled_out, feedback.
-- `run_agent.py` - terminal runner (monitor + rules).
+- `actions.py` - allow-list, `dry_run`, `approve`/`reject`, audit log; `approve(...,
+  wait_for_verdict=False)` verifies in a thread. Actions: `end_process`, `clear_temp`,
+  `simulated_restart_app` (demo).
+- `verify.py` - 30 s before/after averages. Verdicts: improved (RAM < 85% and >= 15 points lower,
+  app response < 3 s if measured), unresolved (reopens the issue), inconclusive.
+- `ai.py` - `recommend(issue)` and `summarise_outcome(issue, verification)`. Backends: `api_key`
+  (tried first), Path A Entra WIF, Path B Claude Code CLI (dev only), rule-based fallback. Output is
+  validated against the allow-list and stored in `issues.ai_summary_json`.
+- `timing.py` - meeting-aware timing. During a busy block, warning issues are `deferred` and
+  re-prompted when it ends; critical issues ask now. The timing note lives in
+  `issues.ai_summary_json['timing']`. Holds/releases are logged as `defer_prompt` /
+  `release_prompt` actions.
+- `chat.py` - chat tools: get_status, top_processes, get_history, list_issues, get_audit_log,
+  get_calendar_status, propose_fix (dry run only).
+- `score.py` - experience score with components.
+- `app.py` - Streamlit dashboard. Each screen is an `@st.fragment(run_every=...)`; the monitor
+  starts once via `@st.cache_resource`.
+- `desktop.py`, `desktop_ui/` - pywebview desktop assistant: round always-on-top bot button
+  toggles a chat window with Approve/Reject cards.
+- `agent.py` - single-instance agent entry point (localhost port lock).
+- `run_agent.py` - terminal runner (monitor + rules). `act.py` - CLI for act/verify.
+- `leaky.py` - demo memory-leak generator (demo mode only).
+- `tests/` - production checks (preflight, blocked actions, lock). `DEXPulse.spec` - PyInstaller.
 
-## Feature 6 (built) notes
-- `timing.apply` is a monitor listener between `rules.on_readings` and `actions.auto_propose`.
-- Timing note lives in `issues.ai_summary_json['timing']` (evidence is overwritten by rule refreshes).
-- Holds/releases logged as `defer_prompt` / `release_prompt` actions.
-- Testing tip: don't `pkill -f leaky.py` inside a shell command that itself contains that text.
+## Implementation notes (gotchas)
+- Path B flags (Claude Code 2.1.x): `--tools ""`, `--system-prompt`, `--json-schema`,
+  `--strict-mcp-config`, `--no-session-persistence`. Success JSON may carry `structured_output`;
+  otherwise parse `result`. Path B strips `ANTHROPIC_API_KEY` from its env to stay on OAuth.
+- Streamlit issue picker: plain selectbox with `index=` from `st.session_state['selected_issue']`
+  (a keyed widget reset itself when the labels changed).
+- Evidence is overwritten on every rule refresh, so put anything that must persist in
+  `ai_summary_json`.
+- UI design: Atkinson Hyperlegible; slate/teal/amber/red/green. Visual checks via Playwright
+  screenshots.
 
-## Feature 4 (built) notes
-- Each screen is an `@st.fragment(run_every=...)`; the monitor starts once via `@st.cache_resource`.
-- Issue picker: plain selectbox with `index=` from `st.session_state['selected_issue']` (a keyed widget reset when labels changed).
-- Visual check done with Playwright screenshots; design: Atkinson Hyperlegible, slate/teal/amber/red/green.
-
-## Feature 3 (built) notes
-- Path B flags verified on Claude Code 2.1.x: `--tools ""`, `--system-prompt`, `--json-schema`,
-  `--strict-mcp-config`, `--no-session-persistence`. Success JSON may carry `structured_output`; else parse `result`.
-- `actions.auto_propose` is a monitor listener; `actions.approve(..., wait_for_verdict=False)` verifies in a thread.
-
-## Feature 3 spec (original): Act and verify (+ AI)
-Files: `actions.py`, `verify.py`, `ai.py`.
-- `actions.py`
-  - `SAFE_TO_KILL` allow-list (at least `leaky.py`; never system processes).
-  - Actions: `end_process` (real, only allow-listed names), `clear_temp` (user temp dir only, stretch),
-    `simulated_restart_app` (logged as simulated).
-  - `dry_run(issue_id, action, target)` -> preview dict (what will happen, memory used, unsaved-work warning).
-  - `approve(issue_id, approver)` / `reject(issue_id, approver)`; approve executes, logs to `actions`
-    with result and rollback note, records "before" averages, and schedules verification.
-  - Reject any action not in the allow-list, including ones Claude suggests.
-- `verify.py`
-  - Before = 30 s average before the action; wait ~30 s; After = 30 s average.
-  - improved: RAM < 85% and >= 15 points lower (and app response < 3 s if measured);
-    unresolved: no meaningful change (reopen issue); inconclusive: missing data / confounded.
-  - Store in `verifications`; update issue status.
-- `ai.py` - one interface, auto-selects a backend:
-  1. Path A (Workload Identity Federation via Microsoft Entra ID) if `ANTHROPIC_FEDERATION_RULE_ID`
-     etc. are set: `anthropic.Anthropic(credentials=WorkloadIdentityCredentials(...))` with
-     `azure.identity.DefaultAzureCredential` token provider, scope `api://<APP_ID>/.default`.
-  2. Path B (Claude Code signed in with OAuth) if the `claude` CLI is available:
-     `claude -p <prompt> --output-format json --append-system-prompt <system> --model sonnet`,
-     with Claude Code's own tools DISABLED (check `claude --help` for the flags). Demo/local use only.
-  3. Rule-based fallback otherwise (and on any error/timeout ~30-60 s).
-  - `recommend(issue)` -> JSON: explanation, contributing_factors, evidence, confidence, alternatives,
-    recommended_action (allow-list name or "none"), action_target. Validate against the allow-list.
-  - `summarise_outcome(issue, verification)` -> plain-language result grounded in the numbers.
-  - Store the recommendation in `issues.ai_summary_json`.
-- Test: leak -> issue -> recommendation -> dry run -> approve -> leaky.py ended -> verdict improved.
-
-## Later features (short)
-- Feature 4 Streamlit `app.py`: Overview (live numbers, score with components, meeting status, issues,
-  feedback box + "Check my digital experience"), AI Investigation, Recommended Action (Preview,
-  Approve/Reject), Verified Outcome + audit log, sidebar chat. Start the monitor once with
-  `@st.cache_resource`.
-- Feature 5 chat tools: get_status, top_processes, get_history, list_issues, get_audit_log,
-  get_calendar_status, propose_fix (dry run only). Path B: pass tool results as a context bundle.
-- Feature 6: `calendar.json` busy blocks; warning issues during a busy block -> status `deferred`,
-  prompt when the block ends; critical -> ask now.
+## Testing
+```
+pip install -r requirements-dev.txt
+pytest                                   # must pass before any change is reported done
+```
+Manual end-to-end check in demo mode, with thresholds lowered for speed:
+```
+DEX_DEMO=1 DEX_SAMPLE_INTERVAL=1 DEX_SUSTAIN=4 DEX_RAM_WARN=60 python run_agent.py   # terminal 1
+python leaky.py                                                                      # terminal 2
+```
+Expected: leak -> issue -> recommendation -> dry run -> approve -> leaky.py ended -> verdict improved.
+Tip: don't `pkill -f leaky.py` inside a shell command that itself contains that text.
 
 ## Run
 ```
 pip install -r requirements.txt
-python run_agent.py      # terminal 1
-python leaky.py          # terminal 2
+python agent.py          # agent (single instance)
+streamlit run app.py     # dashboard
+python desktop.py        # desktop assistant
 ```
