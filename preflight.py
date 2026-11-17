@@ -49,6 +49,25 @@ def checks() -> list[tuple[str, bool, str]]:
         if config.SAFE_TO_KILL and not unsafe_names
         else "must contain process names only, not paths",
     ))
+    close_bad = [n for n in config.SAFE_TO_CLOSE if Path(n).name != n or n in {".", ".."}]
+    results.append((
+        "safe-to-close allow-list",
+        not close_bad,
+        "must contain process names only, not paths" if close_bad
+        else "configured: " + (", ".join(sorted(config.SAFE_TO_CLOSE)) or "(empty: close_app disabled)"),
+    ))
+    protected = sorted((config.SAFE_TO_KILL | config.SAFE_TO_CLOSE) & config.PROTECTED_PROCESSES)
+    results.append((
+        "protected processes",
+        not protected,
+        f"system processes must never be allow-listed: {', '.join(protected)}" if protected
+        else "none allow-listed",
+    ))
+    results.append((
+        "network probe hosts",
+        bool(config.LATENCY_HOSTS),
+        ", ".join(f"{h}:{p}" for h, p in config.LATENCY_HOSTS) or "DEX_LATENCY_HOSTS is empty",
+    ))
     results.append((
         "verification settings",
         config.BEFORE_SEC > 0 and config.VERIFY_WAIT_SEC > 0 and config.SETTLE_SEC >= 0,

@@ -108,7 +108,9 @@ Done items get ticked here.
   Issue statuses: open, deferred, approved, rejected, improved, unresolved, inconclusive, cleared.
 - `collector.py` - psutil snapshot: cpu_usage (detail.top_processes: CPU summed per program name,
   normalised to the whole machine), memory_usage (detail.top_processes per pid), disk_free,
-  network_latency (TCP connect), packet_loss, app_response_time (simulated, demo only), uptime.
+  network_latency + packet_loss (TCP connect to DEX_LATENCY_HOSTS, first host that answers; if no
+  host has answered within PROBE_TRUST_HOURS both are None = unavailable, not 100% loss),
+  app_response_time (simulated, demo only), uptime.
 - `monitor.py` - background sampling thread, `get_monitor()`, listeners run after each snapshot.
   Listener order: `verify.recover_stale` -> `rules.on_readings` -> `timing.apply` -> `actions.auto_propose`.
 - `rules.py` - memory_pressure (warning/critical), slow_app (with correlation and ruled_out),
@@ -119,8 +121,13 @@ Done items get ticked here.
   that grew most (>= LEAK_MIN_GROWTH_MB over LEAK_WINDOW_SEC); it leads the likely factors and is
   preferred over the merely largest process when picking what to end.
 - `actions.py` - allow-list, `dry_run`, `approve`/`reject`, audit log; `approve(...,
-  wait_for_verdict=False)` verifies in a thread. Actions: `end_process`, `clear_temp`,
-  `simulated_restart_app` (demo).
+  wait_for_verdict=False)` verifies in a thread. Actions: `close_app` (graceful, like clicking X,
+  never forced; SAFE_TO_CLOSE, default browsers), `end_process` (force; SAFE_TO_KILL, default
+  leaky.py), `clear_temp`, `empty_recycle_bin` (Windows), `simulated_restart_app` (demo).
+  `config.PROTECTED_PROCESSES` (system/security processes) can never be closed or ended; preflight
+  fails if either allow-list names one. The rules fallback picks the gentlest allowed action.
+- `winapi.py` - ctypes helpers: WM_CLOSE to a process's windows (matched by pid; titles never
+  read), Recycle Bin query/empty.
 - `verify.py` - 30 s before/after averages. Verdicts: improved (RAM < 85% and >= 15 points lower,
   app response < 3 s if measured), unresolved (reopens the issue), inconclusive.
   `recover_stale` finishes verifications whose thread died with its process (an `approved` issue

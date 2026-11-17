@@ -23,16 +23,20 @@ import collector
 import config
 import db
 import verify
+import winapi
 
 log = logging.getLogger("dex.actions")
 
-ACTION_LABEL = {"end_process": "End {target}", "clear_temp": "Clear old temporary files",
+ACTION_LABEL = {"end_process": "End {target}", "close_app": "Close {target}",
+                "clear_temp": "Clear old temporary files", "empty_recycle_bin": "Empty the Recycle Bin",
                 "simulated_restart_app": f"Restart {config.SIM_APP_NAME} (simulated)",
                 "none": "No automatic fix"}
 
 ROLLBACK = {
     "end_process": "Restart the program from its shortcut. Unsaved work in it may be lost.",
+    "close_app": "Open the app again from its shortcut. Browsers offer to restore your tabs.",
     "clear_temp": "Not reversible; only temporary files older than 24 hours were removed.",
+    "empty_recycle_bin": "Not reversible: deleted items can no longer be restored.",
     "simulated_restart_app": "Nothing to roll back (simulated, no change made).",
     "none": "Nothing to roll back.",
 }
@@ -77,9 +81,14 @@ def dry_run(action: str, target: str | None) -> dict:
         preview["will"] = f"Blocked: '{action}' is not an allowed action."
         return preview
 
-    if action == "end_process":
-        if not target or target.lower() not in config.SAFE_TO_KILL:
-            preview["will"] = f"Blocked: '{target}' is not on the safe-to-end list."
+    if action in ("end_process", "close_app"):
+        allowed_names = config.SAFE_TO_KILL if action == "end_process" else config.SAFE_TO_CLOSE
+        list_name = "safe-to-end" if action == "end_process" else "safe-to-close"
+        if not target or target.lower() in config.PROTECTED_PROCESSES:
+            preview["will"] = f"Blocked: '{target}' is a protected system process."
+            return preview
+        if target.lower() not in allowed_names:
+            preview["will"] = f"Blocked: '{target}' is not on the {list_name} list."
             return preview
         procs = _matching_processes(target)
         if not procs:
@@ -91,10 +100,30 @@ def dry_run(action: str, target: str | None) -> dict:
                 mem_mb += p.memory_info().rss / 1024 / 1024
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 pass
-        preview.update(allowed=True,
-                       will=f"End {target} ({len(procs)} process, about {mem_mb:.0f} MB of memory).",
-                       details={"pids": [p.pid for p in procs], "memory_mb": round(mem_mb)})
-        preview["warnings"].append(f"Any unsaved work in {target} will be lost.")
+        details = {"pids": [p.pid for p in procs], "memory_mb": round(mem_mb)}
+        if action == "end_process":
+            preview.update(allowed=True, details=details,
+                           will=f"End {target} ({len(procs)} process, about {mem_mb:.0f} MB of memory).")
+            preview["warnings"].append(f"Any unsaved work in {target} will be lost.")
+        else:
+            preview.update(allowed=True, details=details,
+                           will=f"Ask {target} to close normally, like clicking X ({len(procs)} process, "
+                                f"about {mem_mb:.0f} MB of memory). It is never forced.")
+            preview["warnings"].append(f"{target} may ask you to save your work first; "
+                                       "if you cancel, it stays open.")
+
+    elif action == "empty_recycle_bin":
+        info = winapi.recycle_bin_info()
+        if info is None:
+            preview["will"] = "Not available: the Recycle Bin can only be emptied on Windows."
+            return preview
+        if not info["items"]:
+            preview["will"] = "Nothing to do: the Recycle Bin is already empty."
+            return preview
+        preview.update(allowed=True, details=info,
+                       will=f"Permanently delete {info['items']} items in the Recycle Bin "
+                            f"(about {info['size_mb']} MB).")
+        preview["warnings"].append("Items in the Recycle Bin can't be restored afterwards.")
 
     elif action == "clear_temp":
         files = _old_temp_files()
@@ -116,6 +145,27 @@ def dry_run(action: str, target: str | None) -> dict:
 
 # ---------------- execute ----------------
 
+def _close_gracefully(target: str) -> str:
+    """Ask every process named target to close (WM_CLOSE on Windows, SIGTERM elsewhere). Never forces."""
+    procs = _matching_processes(target)
+    if winapi.IS_WINDOWS:
+        asked = winapi.post_close_to_windows({p.pid for p in procs})
+        if not asked:
+            return f"{target} has no open window to close; nothing was done"
+        how = f"asked {asked} window(s) of {target} to close"
+    else:
+        for p in procs:
+            try:
+                p.terminate()  # SIGTERM: the app's normal shutdown path
+            except psutil.NoSuchProcess:
+                pass
+        how = f"asked {len(procs)} process(es) of {target} to quit"
+    _gone, alive = psutil.wait_procs(procs, timeout=config.CLOSE_WAIT_SEC)
+    if alive:
+        return f"{how}; {len(alive)} of {len(procs)} process(es) still running (not forced)"
+    return f"{how}; all {len(procs)} process(es) exited"
+
+
 def _execute(action: str, target: str | None) -> str:
     if action == "end_process":
         procs = _matching_processes(target)
@@ -125,6 +175,12 @@ def _execute(action: str, target: str | None) -> str:
         for p in alive:
             p.kill()
         return f"ended {len(procs)} process(es) named {target}"
+    if action == "close_app":
+        return _close_gracefully(target)
+    if action == "empty_recycle_bin":
+        before = winapi.recycle_bin_info() or {}
+        winapi.empty_recycle_bin()
+        return f"emptied the Recycle Bin ({before.get('items', 0)} items, about {before.get('size_mb', 0)} MB)"
     if action == "clear_temp":
         removed, freed = 0, 0
         for path, size in _old_temp_files():

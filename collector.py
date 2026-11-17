@@ -84,23 +84,53 @@ def _top_cpu_by_name(procs: list[dict], n: int = config.TOP_PROCESS_COUNT) -> li
     return _top(list(groups.values()), "cpu_pct", n)
 
 
-def measure_latency(attempts: int = 3) -> tuple[float | None, float]:
-    """TCP-connect latency in ms (median of successes) and loss % over attempts."""
-    times = []
-    for _ in range(attempts):
-        start = time.perf_counter()
-        try:
-            with socket.create_connection(
-                (config.LATENCY_HOST, config.LATENCY_PORT), timeout=config.LATENCY_TIMEOUT_SEC
-            ):
-                times.append((time.perf_counter() - start) * 1000)
-        except OSError:
-            pass
+def _connect_ms(host: str, port: int) -> float | None:
+    start = time.perf_counter()
+    try:
+        with socket.create_connection((host, port), timeout=config.LATENCY_TIMEOUT_SEC):
+            return (time.perf_counter() - start) * 1000
+    except OSError:
+        return None
+
+
+_preferred: tuple[str, int] | None = None  # the last host that answered
+
+
+def _probe_trusted() -> bool:
+    """Has any probe host answered recently? If not, failures can't be told apart from a block."""
+    return bool(db.window_values("network_latency", config.PROBE_TRUST_HOURS * 3600))
+
+
+def measure_latency(attempts: int = 3) -> tuple[float | None, float | None, dict]:
+    """TCP-connect latency in ms (median of successes), loss % over attempts, and detail.
+
+    The first host that answers is used for all attempts, so one blocked host is not
+    counted as loss. If no host answers and none has answered within PROBE_TRUST_HOURS,
+    the probe is reported unavailable (None, None) instead of as 100% loss.
+    """
+    global _preferred
+    hosts = list(config.LATENCY_HOSTS)
+    if _preferred in hosts:
+        hosts.remove(_preferred)
+        hosts.insert(0, _preferred)
+    host, first = None, None
+    for h in hosts:
+        first = _connect_ms(*h)
+        if first is not None:
+            host = h
+            break
+    if host is None:
+        detail = {"hosts": [f"{h}:{p}" for h, p in config.LATENCY_HOSTS], "reachable": False}
+        if _probe_trusted():
+            return None, 100.0, {**detail, "packet_loss_pct": 100.0}
+        return None, None, {**detail, "unavailable": "no probe host has answered yet "
+                                                     "(blocked on this network, or offline)"}
+    _preferred = host
+    times = [first] + [t for t in (_connect_ms(*host) for _ in range(attempts - 1)) if t is not None]
     loss_pct = round(100 * (attempts - len(times)) / attempts, 1)
-    if not times:
-        return None, loss_pct
     times.sort()
-    return round(times[len(times) // 2], 1), loss_pct
+    return round(times[len(times) // 2], 1), loss_pct, {"host": f"{host[0]}:{host[1]}",
+                                                        "packet_loss_pct": loss_pct}
 
 
 def simulated_app_response(ram_pct: float) -> float:
@@ -114,7 +144,7 @@ def collect_snapshot() -> list[dict]:
     ts = db.now_iso()
     mem = psutil.virtual_memory()
     disk = psutil.disk_usage(os.path.abspath(os.sep))
-    latency_ms, loss_pct = measure_latency()
+    latency_ms, loss_pct, net_detail = measure_latency()
     uptime_h = (time.time() - psutil.boot_time()) / 3600
     procs = _all_processes(with_cpu=True)
 
@@ -132,8 +162,7 @@ def collect_snapshot() -> list[dict]:
                                    for p in _top(procs, "rss_mb")]}),
         reading("disk_free", round(100 - disk.percent, 1), "%",
                 {"free_gb": round(disk.free / 1024**3, 1)}),
-        reading("network_latency", latency_ms, "ms",
-                {"host": config.LATENCY_HOST, "packet_loss_pct": loss_pct}, source="network-probe"),
+        reading("network_latency", latency_ms, "ms", net_detail, source="network-probe"),
         reading("packet_loss", loss_pct, "%", source="network-probe"),
         reading("app_response_time", simulated_app_response(mem.percent), "s",
                 {"app": config.SIM_APP_NAME, "simulated": True}, source="app-probe-simulated"),

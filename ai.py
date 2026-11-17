@@ -21,7 +21,7 @@ import config
 
 log = logging.getLogger("dex.ai")
 
-ALLOWED_ACTIONS = ("end_process", "clear_temp", "simulated_restart_app", "none")
+ALLOWED_ACTIONS = ("end_process", "close_app", "clear_temp", "empty_recycle_bin", "simulated_restart_app", "none")
 
 RECOMMEND_SCHEMA = {
     "type": "object",
@@ -44,13 +44,17 @@ RECOMMEND_SYSTEM = """You are DEX Pulse, an IT assistant that improves employees
 Use ONLY the evidence JSON you are given. Never invent numbers.
 Never claim a proven root cause: say "likely contributing factor". Mention what was ruled out.
 Recommend exactly one action from this allow-list:
-- end_process: end one process. action_target MUST be a name from safe_to_kill AND running.
+- end_process: force-end one process. action_target MUST be a name from safe_to_kill AND running.
+- close_app: ask one app to close normally (it may prompt to save; never forced).
+  action_target MUST be a name from safe_to_close AND running. Prefer it over end_process when both fit.
 - clear_temp: remove old temporary files (only for low disk).
+- empty_recycle_bin: permanently empty the Recycle Bin (only for low disk; Windows).
 - simulated_restart_app: simulated restart of the collaboration app (demo only).
 - none: no safe automatic action; explain what the employee or IT should check.
 If evidence.growing_process is present, it grew steadily during the window: treat it as a stronger
 likely factor than the merely largest process (top_process).
-If the process you would end is not in safe_to_kill, choose "none" and suggest the employee closes it themselves.
+If the process you would act on is in neither safe_to_kill nor safe_to_close, choose "none" and suggest
+the employee closes it themselves.
 For high_cpu, the busiest processes are in evidence.cpu_hogs.
 For long_uptime, choose "none" and suggest restarting at a convenient time (save work first).
 employee_message: one or two friendly sentences for the employee, no jargon.
@@ -219,13 +223,16 @@ def validate(rec: dict) -> dict:
     note = None
     if action not in ALLOWED_ACTIONS:
         note, action, target = f"Suggested action '{action}' is not allowed", "none", None
-    elif action == "end_process":
+    elif action in ("end_process", "close_app"):
         name = (target or "").lower()
-        if name not in config.SAFE_TO_KILL:
-            note, action, target = f"'{target}' is not on the safe-to-end list", "none", None
+        allowed = config.SAFE_TO_KILL if action == "end_process" else config.SAFE_TO_CLOSE
+        if name in config.PROTECTED_PROCESSES:
+            note, action, target = f"'{target}' is a protected system process", "none", None
+        elif name not in allowed:
+            note, action, target = f"'{target}' is not on the {action} allow-list", "none", None
         elif name not in _running_names():
             note, action, target = f"'{target}' is not running any more", "none", None
-    elif action != "end_process":
+    else:
         target = None
     rec["recommended_action"], rec["action_target"] = action, target
     if note:
@@ -235,6 +242,21 @@ def validate(rec: dict) -> dict:
 
 
 # ---------------- rule-based fallback ----------------
+
+_VERB = {"close_app": "Closing", "end_process": "Ending"}
+
+
+def _process_action(name: str) -> str | None:
+    """The gentlest allowed action for a process name: close_app before end_process."""
+    n = (name or "").lower()
+    if not n or n in config.PROTECTED_PROCESSES:
+        return None
+    if n in config.SAFE_TO_CLOSE:
+        return "close_app"
+    if n in config.SAFE_TO_KILL:
+        return "end_process"
+    return None
+
 
 def _rules_recommend(issue: dict) -> dict:
     ev = issue.get("evidence") or {}
@@ -257,12 +279,13 @@ def _rules_recommend(issue: dict) -> dict:
     if issue["type"] in ("memory_pressure", "slow_app") and memory_related and (top_name or growing):
         # a process that kept growing is the stronger lead; the largest one is the fallback
         suspects = [p for p in (growing, top) if p.get("name")]
-        safe = next((p for p in suspects if p["name"].lower() in config.SAFE_TO_KILL), None)
+        safe = next((p for p in suspects if _process_action(p["name"])), None)
         def how(p):
             return "keeps using more memory" if p is growing else "is using a lot of memory"
         if safe:
-            rec.update(recommended_action="end_process", action_target=safe["name"],
-                       employee_message=f"{safe['name']} {how(safe)}. Ending it should speed things up.")
+            action = _process_action(safe["name"])
+            rec.update(recommended_action=action, action_target=safe["name"],
+                       employee_message=f"{safe['name']} {how(safe)}. {_VERB[action]} it should speed things up.")
         else:
             lead = suspects[0]
             rec["employee_message"] = f"{lead['name']} {how(lead)}. Consider saving your work and closing it."
@@ -270,9 +293,10 @@ def _rules_recommend(issue: dict) -> dict:
                                "The app itself may be slow on the server side"]
     elif issue["type"] == "high_cpu":
         hog = ev.get("top_cpu_process") or {}
-        if hog.get("name") and hog["name"].lower() in config.SAFE_TO_KILL:
-            rec.update(recommended_action="end_process", action_target=hog["name"],
-                       employee_message=f"{hog['name']} is keeping the processor busy. Ending it should help.")
+        if hog.get("name") and _process_action(hog["name"]):
+            action = _process_action(hog["name"])
+            rec.update(recommended_action=action, action_target=hog["name"],
+                       employee_message=f"{hog['name']} is keeping the processor busy. {_VERB[action]} it should help.")
         elif hog.get("name"):
             rec["employee_message"] = (f"{hog['name']} is keeping the processor busy. "
                                        "If you don't need it right now, save your work and close it.")
@@ -286,8 +310,21 @@ def _rules_recommend(issue: dict) -> dict:
         rec.update(recommended_action="simulated_restart_app",
                    employee_message="Restarting the app may help.")
     elif issue["type"] == "low_disk":
-        rec.update(recommended_action="clear_temp",
-                   employee_message="Your disk is nearly full. Clearing old temporary files will free space.")
+        # recommend whichever frees more space, measured now (both are previewed before approval)
+        import actions  # local import: actions imports ai
+        temp_mb = actions.dry_run("clear_temp", None)["details"].get("size_mb", 0)
+        bin_preview = actions.dry_run("empty_recycle_bin", None)
+        bin_mb = bin_preview["details"].get("size_mb", 0) if bin_preview["allowed"] else 0
+        if bin_mb > temp_mb:
+            rec.update(recommended_action="empty_recycle_bin",
+                       employee_message=f"Your disk is nearly full. Emptying the Recycle Bin frees about {bin_mb} MB "
+                                        "(deleted items can't be restored afterwards).")
+            rec["alternatives"] = [f"Clearing old temporary files would free about {temp_mb} MB"]
+        else:
+            rec.update(recommended_action="clear_temp",
+                       employee_message="Your disk is nearly full. Clearing old temporary files will free space.")
+            if bin_mb:
+                rec["alternatives"] = [f"Emptying the Recycle Bin would free about {bin_mb} MB"]
     elif issue["type"] == "network_trouble":
         rec["employee_message"] = "Your network connection looks unstable. Try moving closer to Wi-Fi or using a cable."
     return rec
@@ -302,6 +339,7 @@ def recommend(issue: dict) -> dict:
         "severity": issue["severity"],
         "evidence": issue.get("evidence"),
         "safe_to_kill": sorted(config.SAFE_TO_KILL),
+        "safe_to_close": sorted(config.SAFE_TO_CLOSE),
         "allowed_actions": list(ALLOWED_ACTIONS),
     }
     backend = backend_name()

@@ -314,6 +314,11 @@ def _answer_rules(question: str, history: list[dict]) -> str:
         return f"Memory is at {val('memory_usage')}%. The heaviest processes right now:\n{procs}"
 
     if _has(q, "network", "wifi", "wi-fi", "internet", "connection"):
+        if val("network_latency") is None and val("packet_loss") is None:
+            return ("Network quality can't be measured right now: none of the probe hosts has answered "
+                    "(they may be blocked on this network, or the device is offline).")
+        if val("network_latency") is None:
+            return "No probe host is answering at the moment, so the connection looks down (100% packet loss)."
         return (f"Network latency is {val('network_latency')} ms with {val('packet_loss')}% packet loss "
                 f"(warning above {config.LATENCY_WARN_MS:g} ms or {config.LOSS_WARN_PCT:g}% loss).")
 

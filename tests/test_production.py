@@ -18,6 +18,9 @@ class ProductionChecksTests(unittest.TestCase):
     def test_unsafe_action_is_blocked_without_side_effects(self):
         preview = actions.dry_run("end_process", "explorer.exe")
         self.assertFalse(preview["allowed"])
+        self.assertIn("protected system process", preview["will"])
+        preview = actions.dry_run("end_process", "notepad.exe")
+        self.assertFalse(preview["allowed"])
         self.assertIn("safe-to-end list", preview["will"])
 
     def test_unknown_action_is_blocked(self):

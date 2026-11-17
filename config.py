@@ -34,11 +34,30 @@ DB_PATH = Path(os.environ.get("DEX_DB_PATH", BASE_DIR / "dex_pulse.db"))
 # How often the background monitor takes a reading, in seconds.
 SAMPLE_INTERVAL_SEC = float(os.environ.get("DEX_SAMPLE_INTERVAL", "5"))
 
-# Host used to measure network latency with a TCP connect (works on Windows,
-# macOS and Linux without admin rights, unlike ICMP ping).
-LATENCY_HOST = os.environ.get("DEX_LATENCY_HOST", "1.1.1.1")
-LATENCY_PORT = int(os.environ.get("DEX_LATENCY_PORT", "443"))
+# Hosts used to measure network latency with a TCP connect (works on Windows, macOS and
+# Linux without admin rights, unlike ICMP ping). Tried in order until one answers, so a
+# blocked host does not look like packet loss. Set DEX_LATENCY_HOSTS to hosts your network
+# allows, e.g. "login.microsoftonline.com:443,intranet.example.com:443".
+def _hosts(spec: str) -> list[tuple[str, int]]:
+    out = []
+    for item in spec.split(","):
+        item = item.strip()
+        if item:
+            host, _, port = item.rpartition(":") if ":" in item else (item, "", "443")
+            out.append((host, int(port or 443)))
+    return out
+
+
+LATENCY_HOSTS = _hosts(os.environ.get(
+    "DEX_LATENCY_HOSTS",
+    # DEX_LATENCY_HOST/PORT (older single-host settings) still work
+    f"{os.environ['DEX_LATENCY_HOST']}:{os.environ.get('DEX_LATENCY_PORT', '443')}"
+    if os.environ.get("DEX_LATENCY_HOST") else "1.1.1.1:443,8.8.8.8:443"))
+LATENCY_HOST, LATENCY_PORT = LATENCY_HOSTS[0] if LATENCY_HOSTS else ("", 443)
 LATENCY_TIMEOUT_SEC = 2.0
+# If no probe host has answered within this many hours, failures mean "probe blocked or
+# offline since start": the signal is reported unavailable, not as 100% packet loss.
+PROBE_TRUST_HOURS = float(os.environ.get("DEX_PROBE_TRUST_HOURS", "24"))
 
 # How many top processes to record with each reading.
 TOP_PROCESS_COUNT = 5
@@ -88,13 +107,28 @@ FEEDBACK_WINDOW_MIN = 15                       # feedback this recent is attache
 
 
 # ---------------- Actions and verification ----------------
-# Only processes with these names may ever be ended. Add apps you trust via
+def _names(var: str, default: str) -> set[str]:
+    return {n.strip().lower() for n in os.environ.get(var, default).split(",") if n.strip()}
+
+
+# Never closed or ended, whatever the settings say (preflight fails if they are listed).
+PROTECTED_PROCESSES = frozenset({
+    "system", "system idle process", "idle", "registry", "memory compression", "secure system",
+    "smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe", "services.exe", "lsass.exe", "lsaiso.exe",
+    "svchost.exe", "explorer.exe", "dwm.exe", "fontdrvhost.exe", "sihost.exe", "ctfmon.exe",
+    "taskhostw.exe", "runtimebroker.exe", "searchhost.exe", "startmenuexperiencehost.exe",
+    "msmpeng.exe", "nissrv.exe", "securityhealthservice.exe", "securityhealthsystray.exe",
+    "mpdefendercoreservice.exe", "spoolsv.exe", "audiodg.exe", "conhost.exe",
+    "launchd", "kernel_task", "windowserver", "loginwindow", "systemd", "init", "kthreadd", "sshd",
+})
+
+# end_process force-ends a process: only for names here (demo: leaky.py).
 # DEX_SAFE_TO_KILL="leaky.py,notepad.exe". System processes must never be listed.
-SAFE_TO_KILL = {
-    name.strip().lower()
-    for name in os.environ.get("DEX_SAFE_TO_KILL", "leaky.py").split(",")
-    if name.strip()
-}
+SAFE_TO_KILL = _names("DEX_SAFE_TO_KILL", "leaky.py")
+# close_app asks an app to close normally (like clicking X): the app may prompt to save,
+# and it is never forced. Browsers restore their tabs. Set DEX_SAFE_TO_CLOSE= to disable.
+SAFE_TO_CLOSE = _names("DEX_SAFE_TO_CLOSE", "chrome.exe,msedge.exe,firefox.exe")
+CLOSE_WAIT_SEC = _f("DEX_CLOSE_WAIT", 15)   # how long close_app waits for the app to exit
 BEFORE_SEC = _f("DEX_BEFORE", 30)        # "before" average window
 VERIFY_WAIT_SEC = _f("DEX_VERIFY_WAIT", 30)  # wait after the action before judging
 SETTLE_SEC = _f("DEX_SETTLE", 3)         # ignore readings this soon after the action

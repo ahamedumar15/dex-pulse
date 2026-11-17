@@ -103,12 +103,21 @@ class GrowingProcessTests(DbTestCase):
         self.assertIn("keeps using more memory", rec["employee_message"])
 
     def test_fallback_does_not_end_an_unlisted_growing_process(self):
-        self._memory(60, 92, lambda i, n: [{"pid": 30, "name": "chrome.exe",
+        self._memory(60, 92, lambda i, n: [{"pid": 30, "name": "slack.exe",
                                             "rss_mb": 1000.0 + 50 * i, "mem_pct": 9.0}])
         rules.check_memory()
         rec = ai._rules_recommend(db.active_issue("memory_pressure"))
         self.assertEqual(rec["recommended_action"], "none")
-        self.assertIn("chrome.exe keeps using more memory", rec["employee_message"])
+        self.assertIn("slack.exe keeps using more memory", rec["employee_message"])
+
+    def test_fallback_prefers_a_graceful_close_for_safe_to_close_apps(self):
+        self._memory(60, 92, lambda i, n: [{"pid": 30, "name": "chrome.exe",
+                                            "rss_mb": 1000.0 + 50 * i, "mem_pct": 9.0}])
+        rules.check_memory()
+        with patch.object(config, "SAFE_TO_CLOSE", {"chrome.exe"}):
+            rec = ai._rules_recommend(db.active_issue("memory_pressure"))
+        self.assertEqual((rec["recommended_action"], rec["action_target"]), ("close_app", "chrome.exe"))
+        self.assertIn("Closing it", rec["employee_message"])
 
 
 class HighCpuTests(DbTestCase):
