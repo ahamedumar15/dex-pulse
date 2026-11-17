@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DEX Pulse assistant</title>
+<style>
+  :root {
+    --ink: #1F2A37; --ink-2: #33445A; --muted: #5B6B7E; --line: #D5DDE5; --mist: #EEF2F5;
+    --teal: #0F6E6E; --teal-dark: #0B5858; --amber: #B26A00; --red: #B42318; --green: #2E7D32; --bg: #FFFFFF;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
+    font: 15px/1.5 'Atkinson Hyperlegible', 'Segoe UI', system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; border: 1px solid var(--line); }
+  button { font: inherit; cursor: pointer; }
+  button:focus-visible, textarea:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+
+  /* header (drag to move the window) */
+  header { display: flex; align-items: center; gap: 10px; padding: 12px 10px 12px 14px;
+    border-bottom: 1px solid var(--line); flex: 0 0 auto; }
+  .head-text { flex: 1 1 auto; min-width: 0; cursor: move; }
+  .title { font-weight: 700; font-size: 16px; margin: 0; }
+  .sub { color: var(--muted); font-size: 12.5px; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .avatar { width: 34px; height: 34px; border-radius: 50%; background: var(--teal); color: #fff;
+    display: grid; place-items: center; flex: 0 0 auto; }
+  .avatar svg { width: 20px; height: 20px; }
+  .icon-btn { width: 36px; height: 36px; border-radius: 8px; border: none; background: transparent; color: var(--ink-2);
+    display: grid; place-items: center; transition: background-color .15s ease-out; }
+  .icon-btn:hover { background: var(--mist); }
+  .icon-btn svg { width: 20px; height: 20px; }
+  .icon-btn:disabled { opacity: .4; cursor: default; }
+
+  /* messages */
+  #msgs { flex: 1 1 auto; overflow-y: auto; padding: 14px 14px 6px; display: flex; flex-direction: column; gap: 10px; }
+  .msg { max-width: 92%; padding: 9px 12px; border-radius: 14px; overflow-wrap: anywhere; }
+  .msg.user { align-self: flex-end; background: var(--teal); color: #fff; border-bottom-right-radius: 4px; }
+  .msg.bot { align-self: flex-start; background: var(--mist); border-bottom-left-radius: 4px; }
+  .msg p { margin: 0 0 .5em; } .msg p:last-child { margin-bottom: 0; }
+  .msg ul, .msg ol { margin: .2em 0 .5em; padding-left: 1.2em; }
+  .msg code { background: rgba(31,42,55,.08); padding: 0 4px; border-radius: 4px; font-size: 13px; }
+  .source { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .typing { display: inline-flex; gap: 4px; align-items: center; }
+  .typing span { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); animation: blink 1.2s infinite ease-in-out; }
+  .typing span:nth-child(2) { animation-delay: .2s; } .typing span:nth-child(3) { animation-delay: .4s; }
+  @keyframes blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
+
+  /* fix card */
+  .card { align-self: stretch; background: #fff; border: 1px solid var(--line); border-left: 4px solid var(--teal);
+    border-radius: 10px; padding: 10px 12px; }
+  .card-title { font-weight: 700; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .card p { margin: 4px 0 0; font-size: 14px; color: var(--ink-2); }
+  .card .quiet { color: var(--muted); font-size: 13px; }
+  .pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-size: 12.5px; font-weight: 700;
+    border: 1px solid currentColor; }
+  .pill.open, .pill.deferred, .pill.inconclusive { color: var(--amber); }
+  .pill.approved { color: var(--teal); } .pill.improved { color: var(--green); }
+  .pill.unresolved { color: var(--red); } .pill.rejected, .pill.cleared { color: #6B7785; }
+  .actions { display: flex; gap: 8px; margin-top: 10px; }
+  .btn { flex: 1 1 0; min-height: 40px; border-radius: 8px; border: 1px solid var(--line); background: #fff;
+    color: var(--ink); font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+  .btn:hover { background: var(--mist); }
+  .btn.primary { background: var(--teal); border-color: var(--teal); color: #fff; }
+  .btn.primary:hover { background: var(--teal-dark); }
+  .btn:disabled { opacity: .6; cursor: progress; }
+  .btn svg { width: 18px; height: 18px; }
+
+  /* footer */
+  footer { flex: 0 0 auto; padding: 8px 12px 12px; border-top: 1px solid var(--line); }
+  #chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+  .chip { min-height: 36px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line); background: #fff;
+    color: var(--ink); font-size: 13.5px; transition: background-color .15s ease-out, border-color .15s ease-out; }
+  .chip:hover { background: var(--mist); border-color: var(--teal); }
+  form { display: flex; gap: 8px; align-items: flex-end; }
+  textarea { flex: 1 1 auto; resize: none; height: 44px; min-height: 44px; max-height: 120px; padding: 10px 12px;
+    border: 1px solid var(--line); border-radius: 10px; font: inherit; line-height: 22px; color: var(--ink);
+    background: var(--mist); overflow-y: hidden; }
+  textarea:focus { border-color: var(--teal); background: #fff; }
+  textarea:focus-visible { outline: 2px solid var(--teal); outline-offset: 1px; }
+  #send { width: 44px; height: 44px; border-radius: 10px; border: none; background: var(--teal); color: #fff;
+    display: grid; place-items: center; flex: 0 0 auto; }
+  #send:hover { background: var(--teal-dark); } #send:disabled { opacity: .45; cursor: default; }
+  #send svg { width: 20px; height: 20px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="avatar" aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 8V5"/><circle cx="12" cy="4" r="1.2" fill="currentColor"/>
+      <circle cx="9" cy="13" r="1.3" fill="currentColor" stroke="none"/><circle cx="15" cy="13" r="1.3" fill="currentColor" stroke="none"/>
+      <path d="M9.5 16.2h5"/>
+    </svg>
+  </div>
+  <div class="head-text pywebview-drag-region">
+    <p class="title pywebview-drag-region">DEX Pulse assistant</p>
+    <p class="sub pywebview-drag-region" id="sub">Measured data only</p>
+  </div>
+  <button class="icon-btn" id="dash" type="button" aria-label="Open the full dashboard in your browser" title="Open the full dashboard">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/>
+      <rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>
+    </svg>
+  </button>
+  <button class="icon-btn" id="clear" type="button" aria-label="Start a new conversation" title="New conversation" disabled>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13"/><path d="M9 7V4h6v3"/>
+    </svg>
+  </button>
+  <button class="icon-btn" id="hide" type="button" aria-label="Close the assistant" title="Close (Esc)">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+      <path d="M6 6l12 12M18 6L6 18"/>
+    </svg>
+  </button>
+</header>
+
+<main id="msgs" aria-live="polite" aria-label="Conversation"></main>
+
+<footer>
+  <div id="chips"></div>
+  <form id="form">
+    <label for="input" class="sr-only">Message DEX Pulse</label>
+    <textarea id="input" rows="1" placeholder='Ask about your laptop, or say "fix it"'></textarea>
+    <button id="send" type="submit" aria-label="Send" disabled>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 19V5M5 12l7-7 7 7"/>
+      </svg>
+    </button>
+  </form>
+</footer>
+
+<script>
+  const api = () => window.pywebview.api;
+  const msgs = document.getElementById('msgs');
+  const input = document.getElementById('input');
+  const send = document.getElementById('send');
+  const chips = document.getElementById('chips');
+  const clearBtn = document.getElementById('clear');
+  const CHIPS = ['Why is my laptop slow?', 'Check my laptop now', 'Fix it for me', 'What did you fix today?'];
+  const CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+  const CROSS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+  let busy = false, count = 0;
+  const cards = new Map();   // element -> issue id (cards refresh while visible)
+
+  // ---------- tiny, safe markdown (escape first, then bold/italic/code/lists/paragraphs) ----------
+  function esc(s) { return s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+  function inline(s) {
+    return esc(s).replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>');
+  }
+  function md(text) {
+    const out = []; let list = null, para = [];
+    const flushPara = () => { if (para.length) { out.push('<p>' + para.map(inline).join('<br>') + '</p>'); para = []; } };
+    const flushList = () => { if (list) { out.push(`<${list.tag}>` + list.items.map(i => '<li>' + inline(i) + '</li>').join('') + `</${list.tag}>`); list = null; } };
+    for (const raw of String(text || '').split('\n')) {
+      const line = raw.trimEnd();
+      const ul = line.match(/^\s*[-*•]\s+(.*)$/), ol = line.match(/^\s*\d+[.)]\s+(.*)$/);
+      if (ul || ol) {
+        flushPara();
+        const tag = ul ? 'ul' : 'ol';
+        if (!list || list.tag !== tag) { flushList(); list = { tag, items: [] }; }
+        list.items.push((ul || ol)[1]);
+      } else if (!line.trim()) { flushPara(); flushList(); }
+      else { flushList(); para.push(line.replace(/^#+\s*/, '')); }
+    }
+    flushPara(); flushList();
+    return out.join('');
+  }
+
+  // ---------- rendering ----------
+  function scrollDown() { msgs.scrollTop = msgs.scrollHeight; }
+  function addMessage(m) {
+    const div = document.createElement('div');
+    div.className = 'msg ' + (m.role === 'user' ? 'user' : 'bot');
+    div.innerHTML = m.role === 'user' ? '<p>' + esc(m.content).replace(/\n/g, '<br>') + '</p>' : md(m.content);
+    if (m.role !== 'user' && m.source) {
+      const s = document.createElement('div'); s.className = 'source'; s.textContent = m.source; div.appendChild(s);
+    }
+    msgs.appendChild(div);
+    for (const c of (m.cards || [])) addCard(c);
+    count++; updateChrome(); scrollDown();
+    return div;
+  }
+  function addCard(c) {
+    const el = document.createElement('section');
+    el.className = 'card'; el.setAttribute('aria-label', 'Prepared fix: ' + c.title);
+    msgs.appendChild(el); cards.set(el, c.id); drawCard(el, c);
+  }
+  function drawCard(el, c) {
+    if (!c) { el.innerHTML = '<p class="quiet">This fix is no longer available.</p>'; return; }
+    let html = `<div class="card-title">${esc(c.title)} <span class="pill ${esc(c.status)}">${esc(c.status)}</span></div>`
+      + `<p>${esc(c.will)}</p>` + c.warnings.map(w => `<p>⚠ ${esc(w)}</p>`).join('')
+      + `<p class="quiet">Undo: ${esc(c.rollback || '-')}</p>`;
+    if (c.can_act) {
+      html += `<div class="actions"><button class="btn primary" data-act="approve">${CHECK}${esc(c.go_label)}</button>`
+        + `<button class="btn" data-act="reject">${CROSS}Reject</button></div>`;
+    } else if (c.no_fix) {
+      html += '<p class="quiet">No safe automatic fix for this one; follow the advice above.</p>';
+    } else if (c.status === 'approved') {
+      html += `<p class="quiet">Fix ran. Measuring the result (about ${c.verify_sec} s)…</p>`;
+    } else if (c.outcome) {
+      html += `<p class="quiet">${esc(c.outcome)}</p>`;
+    }
+    el.innerHTML = html;
+    el.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', () => act(el, c.id, b.dataset.act)));
+  }
+  async function act(el, id, what) {
+    el.querySelectorAll('button').forEach(b => b.disabled = true);
+    const reply = what === 'approve' ? await api().approve(id) : await api().reject(id);
+    drawCard(el, await api().card(id));
+    if (reply) addMessage(reply);
+  }
+  async function refreshCards() {
+    for (const [el, id] of cards) {
+      if (!el.isConnected) { cards.delete(el); continue; }
+      if (el.querySelector('button:disabled')) continue;   // action in flight
+      drawCard(el, await api().card(id));
+    }
+  }
+  function updateChrome() {
+    chips.style.display = count ? 'none' : 'flex';
+    clearBtn.disabled = !count;
+    send.disabled = busy || !input.value.trim();
+  }
+  function greet(waiting) {
+    msgs.innerHTML = ''; cards.clear(); count = 0;
+    const div = document.createElement('div'); div.className = 'msg bot';
+    div.innerHTML = md("Hi! I watch your laptop's performance and can explain slowdowns. "
+      + "I can prepare a fix, but nothing runs until you press **Approve**."
+      + (waiting ? `\n\n**${waiting} fix${waiting > 1 ? 'es are' : ' is'} waiting for you.** Say *fix it* to see it.` : ''));
+    msgs.appendChild(div); updateChrome();
+  }
+
+  // ---------- sending ----------
+  async function ask(text) {
+    text = (text || '').trim();
+    if (!text || busy) return;
+    busy = true; input.value = ''; autosize(); updateChrome();
+    addMessage({ role: 'user', content: text });
+    const t = document.createElement('div'); t.className = 'msg bot';
+    t.innerHTML = '<span class="typing" role="status" aria-label="Checking your device data"><span></span><span></span><span></span></span>';
+    msgs.appendChild(t); scrollDown();
+    try { const reply = await api().ask(text); t.remove(); if (reply && reply.content) addMessage(reply); }
+    catch (e) { t.remove(); addMessage({ role: 'assistant', content: "Sorry, I couldn't answer that just now. Please try again." }); }
+    busy = false; updateChrome(); input.focus();
+  }
+  function autosize() {
+    input.style.height = '44px';
+    const h = Math.min(Math.max(input.scrollHeight + 2, 44), 120);
+    input.style.height = h + 'px';
+    input.style.overflowY = input.scrollHeight + 2 > 120 ? 'auto' : 'hidden';
+  }
+
+  CHIPS.forEach(text => {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'chip'; b.textContent = text;
+    b.addEventListener('click', () => ask(text)); chips.appendChild(b);
+  });
+  document.getElementById('form').addEventListener('submit', e => { e.preventDefault(); ask(input.value); });
+  input.addEventListener('input', () => { autosize(); updateChrome(); });
+  input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ask(input.value); } });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') api().hide(); });
+  document.getElementById('hide').addEventListener('click', () => api().hide());
+  document.getElementById('dash').addEventListener('click', () => api().open_dashboard());
+  clearBtn.addEventListener('click', async () => { await api().clear(); const h = await api().hello(); greet(h.waiting); });
+
+  // called by desktop.py each time the window is shown
+  window.dexOnShow = async () => {
+    const h = await api().hello();
+    if (!count) greet(h.waiting);
+    input.focus();
+  };
+  window.addEventListener('pywebviewready', async () => {
+    const h = await api().hello();
+    document.getElementById('sub').textContent = h.backend + ' · measured data';
+    greet(h.waiting);
+    for (const m of h.history) addMessage(m);
+    setInterval(refreshCards, 3000);
+  });
+</script>
+</body>
+</html>

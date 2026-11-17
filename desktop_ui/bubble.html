@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DEX Pulse</title>
+<style>
+  :root { --teal: #35D0C2; --teal-dark: #159B98; --amber: #FFB547; --ink: #0D1726; }
+  /* On Windows the window itself is clipped to a 64 px circle (desktop.py), so the
+     button fills the whole page and everything (badge included) stays inside the circle. */
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
+    font-family: 'Atkinson Hyperlegible', 'Segoe UI', system-ui, sans-serif; }
+  /* fixed 64 px at the top-left: Windows may make the window wider than asked (minimum width),
+     and the circle clip in desktop.py starts at the top-left corner */
+  #bot { position: absolute; left: 0; top: 0; width: 64px; height: 64px; border-radius: 50%; border: none; padding: 0;
+    background: radial-gradient(circle at 32% 24%, #29445B 0, #142638 42%, #0A1422 100%);
+    color: #E8FFFC; cursor: pointer; display: grid; place-items: center;
+    box-shadow: 0 8px 18px rgba(4, 14, 26, .38), inset 0 0 0 1px rgba(255,255,255,.22),
+      inset 0 -7px 14px rgba(0,0,0,.24);
+    transition: transform .18s ease-out, box-shadow .18s ease-out, background .18s ease-out; }
+  #bot::before { content: ""; position: absolute; inset: 5px; border-radius: 50%;
+    border: 1px solid rgba(53,208,194,.42); box-shadow: 0 0 14px rgba(53,208,194,.18); pointer-events: none; }
+  #bot::after { content: ""; position: absolute; width: 8px; height: 8px; left: 13px; top: 12px;
+    border-radius: 50%; background: rgba(255,255,255,.72); filter: blur(1px); pointer-events: none; }
+  #bot:hover { transform: translateY(-2px) scale(1.03); background: radial-gradient(circle at 32% 24%, #35556D 0, #183448 42%, #0B1727 100%);
+    box-shadow: 0 11px 24px rgba(4, 14, 26, .44), 0 0 18px rgba(53,208,194,.18),
+      inset 0 0 0 1px rgba(255,255,255,.28), inset 0 -7px 14px rgba(0,0,0,.22); }
+  #bot:active { transform: scale(.96); }
+  #bot:active svg { transform: scale(.9); }
+  #bot:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--ink), 0 0 0 5px var(--teal); }
+  #bot.open { background: radial-gradient(circle at 32% 24%, #1E7778 0, #123E52 45%, #0A1728 100%); }
+  #bot svg { width: 28px; height: 28px; pointer-events: none; position: relative; z-index: 1;
+    filter: drop-shadow(0 2px 4px rgba(0,0,0,.35)); transition: transform .12s ease-out; }
+  #badge { position: absolute; left: 42px; top: 5px; min-width: 20px; height: 20px; padding: 0 5px;
+    box-sizing: border-box; border-radius: 10px; background: var(--amber); color: #182232;
+    font-size: 11px; font-weight: 700; line-height: 16px; text-align: center;
+    border: 2px solid #0C1828; box-shadow: 0 2px 7px rgba(0,0,0,.35); display: none; z-index: 2; }
+  #badge.show { display: block; }
+  #bot.pulse #badge { animation: pulse .5s ease-in-out 4 alternate; }
+  @keyframes pulse { from { transform: scale(1); } to { transform: scale(1.3); } }
+  @media (prefers-reduced-motion: reduce) { #bot, #bot svg { transition: none; } #bot.pulse #badge { animation: none; } }
+</style>
+</head>
+<body>
+  <button id="bot" class="pywebview-drag-region" type="button" aria-label="Open DEX Pulse assistant"
+          title="DEX Pulse assistant: click to open or close. Drag to move. Right-click to quit.">
+    <!-- pulse mark (decorative; the button has an aria-label) -->
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
+         stroke-linejoin="round" aria-hidden="true">
+      <path d="M3 13h4l2-6 3.2 11 2.2-7H21"/>
+      <circle cx="3" cy="13" r="1.1" fill="currentColor" stroke="none"/>
+      <circle cx="21" cy="11" r="1.1" fill="currentColor" stroke="none"/>
+    </svg>
+    <span id="badge" aria-live="polite"></span>
+  </button>
+<script>
+  const bot = document.getElementById('bot');
+  const badge = document.getElementById('badge');
+  let downX = 0, downY = 0, lastWaiting = 0;
+
+  // The whole button is a drag region: only treat it as a click if the pointer barely moved.
+  bot.addEventListener('mousedown', e => { downX = e.screenX; downY = e.screenY; });
+  bot.addEventListener('click', async e => {
+    if (Math.abs(e.screenX - downX) > 4 || Math.abs(e.screenY - downY) > 4) return;
+    const open = await window.pywebview.api.toggle();
+    setOpen(open);
+  });
+  bot.addEventListener('keydown', async e => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(await window.pywebview.api.toggle()); }
+  });
+  bot.addEventListener('contextmenu', e => {
+    e.preventDefault();
+    if (confirm('Quit DEX Pulse? If this window is doing the monitoring, monitoring stops too.')) {
+      window.pywebview.api.quit();
+    }
+  });
+
+  function setOpen(open) {
+    bot.classList.toggle('open', !!open);
+    bot.setAttribute('aria-label', open ? 'Close DEX Pulse assistant' : 'Open DEX Pulse assistant');
+  }
+
+  async function refresh() {
+    try {
+      const s = await window.pywebview.api.status();
+      setOpen(s.open);
+      badge.textContent = s.waiting > 9 ? '9+' : String(s.waiting);
+      badge.classList.toggle('show', s.waiting > 0);
+      bot.title = s.waiting
+        ? `${s.waiting} fix${s.waiting > 1 ? 'es' : ''} waiting for your approval. Click to open the assistant.`
+        : 'DEX Pulse assistant: click to open or close. Drag to move. Right-click to quit.';
+      if (s.waiting > lastWaiting) { bot.classList.remove('pulse'); void bot.offsetWidth; bot.classList.add('pulse'); }
+      lastWaiting = s.waiting;
+    } catch (err) { /* window closing */ }
+  }
+  window.addEventListener('pywebviewready', () => { refresh(); setInterval(refresh, 3000); });
+</script>
+</body>
+</html>

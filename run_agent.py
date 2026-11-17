@@ -1,0 +1,45 @@
+"""Run DEX Pulse in the terminal: background monitor + rules engine.
+
+    python run_agent.py
+
+Prints a reading every interval and announces issues when they open,
+escalate or clear. The dashboard (Feature 4) will replace this view.
+"""
+import logging
+import time
+
+import agent
+import ai
+import config
+import db
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)-12s %(message)s",
+                        datefmt="%H:%M:%S")
+
+    def print_reading(readings):
+        v = {r["signal_type"]: r["value"] for r in readings}
+        print(f"  RAM {v['memory_usage']:5.1f}%  CPU {v['cpu_usage']:5.1f}%  "
+              f"{config.SIM_APP_NAME} {v['app_response_time']} s (sim)  "
+              f"latency {v['network_latency']} ms  disk free {v['disk_free']}%")
+
+    m, owner = agent.start(extra_listeners=[print_reading])
+    if not owner:
+        print("DEX Pulse is already monitoring in another window (dashboard or desktop app). Exiting.")
+        return
+    print(f"DEX Pulse running on {config.DEVICE_ID} (AI backend: {ai.backend_name()}). Ctrl+C to stop.")
+    print("Use `python act.py list` / `show N` / `approve N` in another terminal.")
+    try:
+        while True:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        print("\nOpen issues:")
+        for issue in db.list_issues(since_minutes=120, statuses=db.ACTIVE_STATUSES):
+            print(f"  #{issue['id']} {issue['type']} ({issue['severity']}): {issue['evidence']['summary']}")
+    finally:
+        agent.stop(m, owner)
+
+
+if __name__ == "__main__":
+    main()

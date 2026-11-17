@@ -1,0 +1,6 @@
+psutil>=5.9
+streamlit>=1.50
+anthropic>=2.8
+pywebview>=6.2   # desktop assistant (desktop.py)
+# Path A only (Workload Identity Federation): uncomment if you use it
+# azure-identity

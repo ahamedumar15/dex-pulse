@@ -1,0 +1,169 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  DEX Pulse - C4 architecture (simple)
+  Page 1: Level 1 System Context
+  Page 2: Level 2 Containers
+  Open with draw.io / diagrams.net (File > Open, or drag the file in).
+-->
+<mxfile host="app.diagrams.net" type="device">
+
+  <!-- ============================ LEVEL 1: SYSTEM CONTEXT ============================ -->
+  <diagram id="c4-context" name="C4 L1 - System Context">
+    <mxGraphModel dx="1200" dy="800" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1100" pageHeight="760" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+
+        <mxCell id="ctx-title" value="DEX Pulse - System Context (C4 Level 1)" style="text;html=1;align=left;verticalAlign=middle;fontSize=18;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="20" y="10" width="500" height="30" as="geometry"/>
+        </mxCell>
+
+        <!-- Person -->
+        <mxCell id="ctx-employee" value="&lt;b&gt;Employee&lt;/b&gt;&lt;br&gt;[Person]&lt;br&gt;&lt;br&gt;Laptop user. Reports friction, reviews findings, approves or rejects fixes." style="shape=mxgraph.c4.person2;whiteSpace=wrap;html=1;align=center;fillColor=#08427B;strokeColor=#073B6F;fontColor=#ffffff;fontSize=11;metaEdit=1;resizable=0;" vertex="1" parent="1">
+          <mxGeometry x="380" y="50" width="200" height="180" as="geometry"/>
+        </mxCell>
+
+        <!-- System in scope -->
+        <mxCell id="ctx-dex" value="&lt;b&gt;DEX Pulse&lt;/b&gt;&lt;br&gt;[Software System]&lt;br&gt;&lt;br&gt;Background agent on the laptop. Observe, Understand, Act (with approval), Verify." style="rounded=1;whiteSpace=wrap;html=1;arcSize=6;fillColor=#1168BD;strokeColor=#0B4884;fontColor=#ffffff;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="340" y="320" width="280" height="140" as="geometry"/>
+        </mxCell>
+
+        <!-- External systems -->
+        <mxCell id="ctx-os" value="&lt;b&gt;Laptop OS (Windows)&lt;/b&gt;&lt;br&gt;[External System]&lt;br&gt;&lt;br&gt;Performance counters, process list, network." style="rounded=1;whiteSpace=wrap;html=1;arcSize=6;fillColor=#999999;strokeColor=#8A8A8A;fontColor=#ffffff;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="20" y="325" width="240" height="130" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="ctx-claude" value="&lt;b&gt;Claude (Anthropic)&lt;/b&gt;&lt;br&gt;[External System]&lt;br&gt;&lt;br&gt;Explains issues, recommends from a fixed list, summarises measured results." style="rounded=1;whiteSpace=wrap;html=1;arcSize=6;fillColor=#999999;strokeColor=#8A8A8A;fontColor=#ffffff;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="780" y="300" width="260" height="130" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="ctx-entra" value="&lt;b&gt;Microsoft Entra ID&lt;/b&gt;&lt;br&gt;[External System, optional]&lt;br&gt;&lt;br&gt;Issues tokens for Workload Identity Federation to Claude." style="rounded=1;whiteSpace=wrap;html=1;arcSize=6;fillColor=#999999;strokeColor=#8A8A8A;fontColor=#ffffff;fontSize=11;dashed=1;" vertex="1" parent="1">
+          <mxGeometry x="780" y="500" width="260" height="110" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="ctx-cal" value="&lt;b&gt;Calendar&lt;/b&gt;&lt;br&gt;[External System]&lt;br&gt;&lt;br&gt;Busy/free blocks only (demo: calendar.json)." style="rounded=1;whiteSpace=wrap;html=1;arcSize=6;fillColor=#999999;strokeColor=#8A8A8A;fontColor=#ffffff;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="340" y="560" width="280" height="100" as="geometry"/>
+        </mxCell>
+
+        <!-- Relationships -->
+        <mxCell id="ctx-r1" value="Views health, chats,&lt;br&gt;approves / rejects fixes" style="html=1;endArrow=blockThin;endFill=1;endSize=10;strokeColor=#707070;fontColor=#404040;fontSize=10;dashed=1;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="ctx-employee" target="ctx-dex">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="ctx-r2" value="Reads metrics &amp;amp; process names;&lt;br&gt;ends allow-listed process&lt;br&gt;[psutil]" style="html=1;endArrow=blockThin;endFill=1;endSize=10;strokeColor=#707070;fontColor=#404040;fontSize=10;dashed=1;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="ctx-dex" target="ctx-os">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="ctx-r3" value="Explain / recommend / summarise&lt;br&gt;[HTTPS API or claude CLI]" style="html=1;endArrow=blockThin;endFill=1;endSize=10;strokeColor=#707070;fontColor=#404040;fontSize=10;dashed=1;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="ctx-dex" target="ctx-claude">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="ctx-r4" value="Gets federated token&lt;br&gt;[OAuth, optional]" style="html=1;endArrow=blockThin;endFill=1;endSize=10;strokeColor=#707070;fontColor=#404040;fontSize=10;dashed=1;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="ctx-dex" target="ctx-entra">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="ctx-r5" value="Reads busy/free" style="html=1;endArrow=blockThin;endFill=1;endSize=10;strokeColor=#707070;fontColor=#404040;fontSize=10;dashed=1;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="ctx-dex" target="ctx-cal">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+
+  <!-- ============================ LEVEL 2: CONTAINERS ============================ -->
+  <diagram id="c4-container" name="C4 L2 - Containers">
+    <mxGraphModel dx="1300" dy="900" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageWidth="1280" pageHeight="880" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+
+        <mxCell id="ct-title" value="DEX Pulse - Containers (C4 Level 2)" style="text;html=1;align=left;verticalAlign=middle;fontSize=18;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="20" y="10" width="500" height="30" as="geometry"/>
+        </mxCell>
+
+        <!-- Person -->
+        <mxCell id="ct-employee" value="&lt;b&gt;Employee&lt;/b&gt;&lt;br&gt;[Person]&lt;br&gt;&lt;br&gt;Laptop user." style="shape=mxgraph.c4.person2;whiteSpace=wrap;html=1;align=center;fillColor=#08427B;strokeColor=#073B6F;fontColor=#ffffff;fontSize=11;metaEdit=1;resizable=0;" vertex="1" parent="1">
+          <mxGeometry x="380" y="50" width="200" height="180" as="geometry"/>
+        </mxCell>
+
+        <!-- System boundary -->
+        <mxCell id="ct-boundary" value="&lt;b&gt;DEX Pulse&lt;/b&gt; [Software System] - runs on the employee laptop" style="rounded=1;whiteSpace=wrap;html=1;arcSize=2;fillColor=none;dashed=1;dashPattern=8 4;strokeColor=#666666;fontColor=#333333;align=left;verticalAlign=bottom;spacingLeft=10;spacingBottom=6;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="20" y="260" width="920" height="560" as="geometry"/>
+        </mxCell>
+
+        <!-- UI containers -->
+        <mxCell id="ct-desktop" value="&lt;b&gt;Desktop Assistant&lt;/b&gt;&lt;br&gt;[Container: Python, pywebview, HTML/JS]&lt;br&gt;&lt;br&gt;Always-on-top bot button, chat window, Approve/Reject cards.&lt;br&gt;desktop.py, desktop_ui/" style="rounded=1;whiteSpace=wrap;html=1;arcSize=6;fillColor=#438DD5;strokeColor=#3C7FC0;fontColor=#ffffff;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="60" y="300" width="220" height="120" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="ct-dash" value="&lt;b&gt;Dashboard&lt;/b&gt;&lt;br&gt;[Container: Python, Streamlit]&lt;br&gt;&lt;br&gt;Overview, experience score, investigation, fix, outcome, audit log, chat.&lt;br&gt;app.py, score.py" style="rounded=1;whiteSpace=wrap;html=1;arcSize=6;fillColor=#438DD5;strokeColor=#3C7FC0;fontColor=#ffffff;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="370" y="300" width="220" height="120" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="ct-runner" value="&lt;b&gt;Terminal Runner&lt;/b&gt;&lt;br&gt;[Container: Python CLI]&lt;br&gt;&lt;br&gt;Headless monitor + rules.&lt;br&gt;run_agent.py" style="rounded=1;whiteSpace=wrap;html=1;arcSize=6;fillColor=#438DD5;strokeColor=#3C7FC0;fontColor=#ffffff;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="670" y="300" width="220" height="120" as="geometry"/>
+        </mxCell>
+
+        <!-- Core agent -->
+        <mxCell id="ct-agent" value="&lt;b&gt;Background Agent&lt;/b&gt;&lt;br&gt;[Container: Python thread, one owner via localhost port lock]&lt;br&gt;&lt;br&gt;Observe: collector, monitor&lt;br&gt;Detect: rules&lt;br&gt;Timing: timing&lt;br&gt;Act: actions (allow-list, dry run)&lt;br&gt;Verify: verify&lt;br&gt;AI + chat: ai, chat&lt;br&gt;agent.py" style="rounded=1;whiteSpace=wrap;html=1;arcSize=6;fillColor=#438DD5;strokeColor=#3C7FC0;fontColor=#ffffff;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="350" y="490" width="260" height="190" as="geometry"/>
+        </mxCell>
+
+        <!-- Data stores -->
+        <mxCell id="ct-db" value="&lt;b&gt;Local Database&lt;/b&gt;&lt;br&gt;[Container: SQLite, WAL]&lt;br&gt;&lt;br&gt;metrics, feedback, issues, actions, verifications&lt;br&gt;dex_pulse.db" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=15;fillColor=#438DD5;strokeColor=#3C7FC0;fontColor=#ffffff;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="60" y="520" width="200" height="130" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="ct-cal" value="&lt;b&gt;Calendar File&lt;/b&gt;&lt;br&gt;[File: JSON]&lt;br&gt;Busy/free blocks. calendar.json" style="shape=note;whiteSpace=wrap;html=1;size=14;fillColor=#438DD5;strokeColor=#3C7FC0;fontColor=#ffffff;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="390" y="720" width="180" height="70" as="geometry"/>
+        </mxCell>
+
+        <!-- External systems -->
+        <mxCell id="ct-claude" value="&lt;b&gt;Claude (Anthropic)&lt;/b&gt;&lt;br&gt;[External System]&lt;br&gt;&lt;br&gt;API key, WIF or Claude Code CLI. Rules fallback if unavailable." style="rounded=1;whiteSpace=wrap;html=1;arcSize=6;fillColor=#999999;strokeColor=#8A8A8A;fontColor=#ffffff;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="1000" y="330" width="240" height="120" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="ct-os" value="&lt;b&gt;Laptop OS (Windows)&lt;/b&gt;&lt;br&gt;[External System]&lt;br&gt;&lt;br&gt;Performance counters, processes, network." style="rounded=1;whiteSpace=wrap;html=1;arcSize=6;fillColor=#999999;strokeColor=#8A8A8A;fontColor=#ffffff;fontSize=11;" vertex="1" parent="1">
+          <mxGeometry x="1000" y="510" width="240" height="110" as="geometry"/>
+        </mxCell>
+
+        <mxCell id="ct-entra" value="&lt;b&gt;Microsoft Entra ID&lt;/b&gt;&lt;br&gt;[External System, optional]&lt;br&gt;&lt;br&gt;Token for Workload Identity Federation." style="rounded=1;whiteSpace=wrap;html=1;arcSize=6;fillColor=#999999;strokeColor=#8A8A8A;fontColor=#ffffff;fontSize=11;dashed=1;" vertex="1" parent="1">
+          <mxGeometry x="1000" y="680" width="240" height="100" as="geometry"/>
+        </mxCell>
+
+        <!-- Relationships: person to UIs -->
+        <mxCell id="ct-r1" value="Chats, approves / rejects" style="html=1;endArrow=blockThin;endFill=1;endSize=10;strokeColor=#707070;fontColor=#404040;fontSize=10;dashed=1;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="ct-employee" target="ct-desktop">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="ct-r2" value="Views, approves / rejects&lt;br&gt;[HTTP, localhost]" style="html=1;endArrow=blockThin;endFill=1;endSize=10;strokeColor=#707070;fontColor=#404040;fontSize=10;dashed=1;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="ct-employee" target="ct-dash">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+
+        <!-- UIs to agent -->
+        <mxCell id="ct-r3" value="Uses" style="html=1;endArrow=blockThin;endFill=1;endSize=10;strokeColor=#707070;fontColor=#404040;fontSize=10;dashed=1;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="ct-desktop" target="ct-agent">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="ct-r4" value="Starts agent if lock is free;&lt;br&gt;calls actions / chat&lt;br&gt;[in-process Python]" style="html=1;endArrow=blockThin;endFill=1;endSize=10;strokeColor=#707070;fontColor=#404040;fontSize=10;dashed=1;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="ct-dash" target="ct-agent">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="ct-r5" value="Uses" style="html=1;endArrow=blockThin;endFill=1;endSize=10;strokeColor=#707070;fontColor=#404040;fontSize=10;dashed=1;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="ct-runner" target="ct-agent">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+
+        <!-- Agent to stores -->
+        <mxCell id="ct-r6" value="Reads / writes&lt;br&gt;[SQL]" style="html=1;endArrow=blockThin;endFill=1;endSize=10;strokeColor=#707070;fontColor=#404040;fontSize=10;dashed=1;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="ct-agent" target="ct-db">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="ct-r7" value="Reads busy/free" style="html=1;endArrow=blockThin;endFill=1;endSize=10;strokeColor=#707070;fontColor=#404040;fontSize=10;dashed=1;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="ct-agent" target="ct-cal">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+
+        <!-- Agent to externals -->
+        <mxCell id="ct-r8" value="Explain / recommend / summarise&lt;br&gt;[HTTPS or claude CLI]" style="html=1;endArrow=blockThin;endFill=1;endSize=10;strokeColor=#707070;fontColor=#404040;fontSize=10;dashed=1;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="ct-agent" target="ct-claude">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="ct-r9" value="Reads metrics; ends&lt;br&gt;allow-listed process [psutil]" style="html=1;endArrow=blockThin;endFill=1;endSize=10;strokeColor=#707070;fontColor=#404040;fontSize=10;dashed=1;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="ct-agent" target="ct-os">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="ct-r10" value="Gets token [OAuth, optional]" style="html=1;endArrow=blockThin;endFill=1;endSize=10;strokeColor=#707070;fontColor=#404040;fontSize=10;dashed=1;labelBackgroundColor=#ffffff;" edge="1" parent="1" source="ct-agent" target="ct-entra">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
