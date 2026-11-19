@@ -134,7 +134,7 @@ def measure_latency(attempts: int = 3) -> tuple[float | None, float | None, dict
 
 
 def simulated_app_response(ram_pct: float) -> float:
-    """Model of collaboration-app response time that worsens with memory pressure."""
+    """Demo mode only: model of collaboration-app response time that worsens with memory pressure."""
     extra = max(0.0, ram_pct - config.SIM_APP_RAM_KNEE) * config.SIM_APP_SEC_PER_PCT
     return round(config.SIM_APP_BASE_SEC + extra, 2)
 
@@ -165,7 +165,11 @@ def collect_snapshot() -> list[dict]:
         reading("network_latency", latency_ms, "ms", net_detail, source="network-probe"),
         reading("packet_loss", loss_pct, "%", source="network-probe"),
         reading("app_response_time", simulated_app_response(mem.percent), "s",
-                {"app": config.SIM_APP_NAME, "simulated": True}, source="app-probe-simulated"),
+                {"app": config.SIM_APP_NAME, "simulated": True}, source="app-probe-simulated")
+        if config.SIMULATE_APP else
+        reading("app_response_time", None, "s",
+                {"unavailable": "no app-responsiveness probe yet (simulated only in demo mode)"},
+                source="app-probe"),
         reading("uptime", round(uptime_h, 2), "h"),
     ]
 

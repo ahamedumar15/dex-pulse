@@ -28,6 +28,12 @@ def _load_dotenv(path: Path) -> None:
 
 _load_dotenv(BASE_DIR / ".env")
 
+# Demo mode (DEX_DEMO=1) turns on the demo-only pieces: leaky.py on the force-end list,
+# the simulated Teams response signal and its simulated restart, calendar.json as the
+# calendar, the dashboard's demo buttons, and the Claude Code CLI backend (Path B, dev only).
+# Off by default: production never shows a faked signal or a demo control.
+DEMO_MODE = os.environ.get("DEX_DEMO", "").strip().lower() in ("1", "true", "yes", "on")
+
 # Where all readings, issues and the audit log are stored.
 DB_PATH = Path(os.environ.get("DEX_DB_PATH", BASE_DIR / "dex_pulse.db"))
 
@@ -62,9 +68,11 @@ PROBE_TRUST_HOURS = float(os.environ.get("DEX_PROBE_TRUST_HOURS", "24"))
 # How many top processes to record with each reading.
 TOP_PROCESS_COUNT = 5
 
-# Simulated collaboration-app response time. Real Teams telemetry is not
-# available on a laptop without admin APIs, so this probe models the app
-# getting slower as memory pressure rises. It is clearly labelled "simulated".
+# Simulated collaboration-app response time (DEMO MODE ONLY). Real Teams telemetry is not
+# available on a laptop without admin APIs, so in demo mode this probe models the app
+# getting slower as memory pressure rises, clearly labelled "simulated". Outside demo
+# mode the signal is recorded as unavailable and no slow_app issue can be raised.
+SIMULATE_APP = DEMO_MODE
 SIM_APP_NAME = "Teams"
 SIM_APP_BASE_SEC = 0.8        # response time when the device is healthy
 SIM_APP_RAM_KNEE = 70.0       # RAM % where slowdown starts
@@ -122,9 +130,11 @@ PROTECTED_PROCESSES = frozenset({
     "launchd", "kernel_task", "windowserver", "loginwindow", "systemd", "init", "kthreadd", "sshd",
 })
 
-# end_process force-ends a process: only for names here (demo: leaky.py).
-# DEX_SAFE_TO_KILL="leaky.py,notepad.exe". System processes must never be listed.
-SAFE_TO_KILL = _names("DEX_SAFE_TO_KILL", "leaky.py")
+# end_process force-ends a process: only for names here. Empty by default in production
+# (close_app is the normal fix); demo mode adds leaky.py. leaky.py is refused by preflight
+# outside demo mode. System processes must never be listed.
+DEMO_ONLY_PROCESSES = frozenset({"leaky.py"})
+SAFE_TO_KILL = _names("DEX_SAFE_TO_KILL", "leaky.py" if DEMO_MODE else "")
 # close_app asks an app to close normally (like clicking X): the app may prompt to save,
 # and it is never forced. Browsers restore their tabs. Set DEX_SAFE_TO_CLOSE= to disable.
 SAFE_TO_CLOSE = _names("DEX_SAFE_TO_CLOSE", "chrome.exe,msedge.exe,firefox.exe")
@@ -140,9 +150,9 @@ TEMP_MIN_AGE_HOURS = 24                  # clear_temp only removes files older t
 
 # ---------------- AI (Claude) ----------------
 # Backend is picked automatically: "api_key" if ANTHROPIC_API_KEY is set (env or .env),
-# else "wif" (Path A) if federation IDs are set, else "claude_cli" (Path B) if the
-# claude command exists, else "rules".
-# Force one with DEX_AI_BACKEND=api_key|wif|claude_cli|rules.
+# else "wif" (Path A) if federation IDs are set, else (demo mode only) "claude_cli"
+# (Path B) if the claude command exists, else "rules".
+# Force one with DEX_AI_BACKEND=api_key|wif|rules (claude_cli needs DEX_DEMO=1).
 AI_BACKEND = os.environ.get("DEX_AI_BACKEND", "auto")
 CLAUDE_MODEL = os.environ.get("DEX_CLAUDE_MODEL", "claude-sonnet-5-5")   # api_key and Path A
 CLAUDE_EFFORT = os.environ.get("DEX_CLAUDE_EFFORT", "low")               # low|medium|high|xhigh|max
@@ -157,7 +167,10 @@ AI_TIMEOUT_SEC = _f("DEX_AI_TIMEOUT", 90)
 
 # ---------------- Meeting-aware timing ----------------
 # Busy/free blocks only (no titles, attendees or content). See calendar.json.
-CALENDAR_PATH = Path(os.environ.get("DEX_CALENDAR_PATH", BASE_DIR / "calendar.json"))
+# calendar.json is the demo stand-in; outside demo mode there is no calendar unless
+# DEX_CALENDAR_PATH points at a busy/free file kept up to date by something else.
+CALENDAR_PATH = (Path(os.environ["DEX_CALENDAR_PATH"]) if os.environ.get("DEX_CALENDAR_PATH")
+                 else BASE_DIR / "calendar.json" if DEMO_MODE else None)
 DEMO_MEETING_MIN = _f("DEX_DEMO_MEETING_MIN", 2)   # length of the sidebar "demo meeting"
 
 

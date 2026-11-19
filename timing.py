@@ -34,6 +34,8 @@ def _parse(ts: str) -> datetime:
 
 
 def load_blocks() -> list[tuple[datetime, datetime]]:
+    if config.CALENDAR_PATH is None:  # no calendar source configured (production default)
+        return []
     try:
         data = json.loads(config.CALENDAR_PATH.read_text(encoding="utf-8"))
     except (FileNotFoundError, json.JSONDecodeError):
@@ -57,7 +59,7 @@ def calendar_status(now: datetime | None = None) -> dict:
     upcoming = next(((s, e) for s, e in blocks if s > now), None)
     fmt = lambda d: d.astimezone().strftime("%H:%M")
     return {
-        "configured": config.CALENDAR_PATH.exists(),
+        "configured": config.CALENDAR_PATH is not None and config.CALENDAR_PATH.exists(),
         "busy_now": current is not None,
         "busy_until": fmt(current[1]) if current else None,
         "busy_until_utc": current[1].astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if current else None,
@@ -68,7 +70,8 @@ def calendar_status(now: datetime | None = None) -> dict:
 
 
 def start_demo_meeting(minutes: float = None) -> dict:
-    """Write a busy block from now for the demo (dashboard button)."""
+    """Write a busy block from now for the demo (dashboard button). Demo mode only."""
+    _require_demo_calendar()
     minutes = minutes or config.DEMO_MEETING_MIN
     now = datetime.now().astimezone().replace(microsecond=0)
     data = {"_comment": "Demo meeting created by DEX Pulse. Busy blocks only.",
@@ -79,7 +82,14 @@ def start_demo_meeting(minutes: float = None) -> dict:
 
 
 def end_meeting_now() -> None:
+    _require_demo_calendar()
     config.CALENDAR_PATH.write_text(json.dumps({"busy": []}, indent=2), encoding="utf-8")
+
+
+def _require_demo_calendar() -> None:
+    """The demo buttons write the calendar file; never touch a real calendar source."""
+    if not config.DEMO_MODE or config.CALENDAR_PATH is None:
+        raise RuntimeError("demo meetings are only available in demo mode (DEX_DEMO=1)")
 
 
 # ---------------- decisions ----------------

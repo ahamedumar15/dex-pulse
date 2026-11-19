@@ -21,24 +21,40 @@ import config
 
 log = logging.getLogger("dex.ai")
 
-ALLOWED_ACTIONS = ("end_process", "close_app", "clear_temp", "empty_recycle_bin", "simulated_restart_app", "none")
+ALL_ACTIONS = ("end_process", "close_app", "clear_temp", "empty_recycle_bin", "simulated_restart_app", "none")
+DEMO_ACTIONS = frozenset({"simulated_restart_app"})  # exist only in demo mode
 
-RECOMMEND_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "explanation": {"type": "string"},
-        "contributing_factors": {"type": "array", "items": {"type": "string"}},
-        "evidence": {"type": "array", "items": {"type": "string"}},
-        "confidence": {"type": "string", "enum": ["low", "medium", "high"]},
-        "alternatives": {"type": "array", "items": {"type": "string"}},
-        "recommended_action": {"type": "string", "enum": list(ALLOWED_ACTIONS)},
-        "action_target": {"anyOf": [{"type": "string"}, {"type": "null"}]},
-        "employee_message": {"type": "string"},
-    },
-    "required": ["explanation", "contributing_factors", "evidence", "confidence",
-                 "alternatives", "recommended_action", "action_target", "employee_message"],
-    "additionalProperties": False,
-}
+
+def allowed_actions() -> tuple[str, ...]:
+    """The action allow-list for the current mode (demo actions only with DEX_DEMO=1)."""
+    return tuple(a for a in ALL_ACTIONS if config.DEMO_MODE or a not in DEMO_ACTIONS)
+
+
+def recommend_schema() -> dict:
+    return {
+        "type": "object",
+        "properties": {
+            "explanation": {"type": "string"},
+            "contributing_factors": {"type": "array", "items": {"type": "string"}},
+            "evidence": {"type": "array", "items": {"type": "string"}},
+            "confidence": {"type": "string", "enum": ["low", "medium", "high"]},
+            "alternatives": {"type": "array", "items": {"type": "string"}},
+            "recommended_action": {"type": "string", "enum": list(allowed_actions())},
+            "action_target": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+            "employee_message": {"type": "string"},
+        },
+        "required": ["explanation", "contributing_factors", "evidence", "confidence",
+                     "alternatives", "recommended_action", "action_target", "employee_message"],
+        "additionalProperties": False,
+    }
+
+
+_DEMO_PROMPT_LINE = "- simulated_restart_app: simulated restart of the collaboration app (demo only).\n"
+
+
+def recommend_system() -> str:
+    return RECOMMEND_SYSTEM.replace(_DEMO_PROMPT_LINE, "" if not config.DEMO_MODE else _DEMO_PROMPT_LINE)
+
 
 RECOMMEND_SYSTEM = """You are DEX Pulse, an IT assistant that improves employees' digital experience.
 Use ONLY the evidence JSON you are given. Never invent numbers.
@@ -81,13 +97,16 @@ def _api_key_configured() -> bool:
 
 
 def backend_name() -> str:
+    """The backend to use. Path B (claude_cli) is development-only: demo mode, never production."""
+    if config.AI_BACKEND == "claude_cli" and not config.DEMO_MODE:
+        return "rules"  # preflight refuses this setting; never fall through to the CLI
     if config.AI_BACKEND in ("api_key", "wif", "claude_cli", "rules"):
         return config.AI_BACKEND
     if _api_key_configured():
         return "api_key"
     if _wif_configured():
         return "wif"
-    if _cli_path():
+    if config.DEMO_MODE and _cli_path():
         return "claude_cli"
     return "rules"
 
@@ -221,7 +240,7 @@ def validate(rec: dict) -> dict:
     action = rec.get("recommended_action")
     target = rec.get("action_target")
     note = None
-    if action not in ALLOWED_ACTIONS:
+    if action not in allowed_actions():
         note, action, target = f"Suggested action '{action}' is not allowed", "none", None
     elif action in ("end_process", "close_app"):
         name = (target or "").lower()
@@ -306,7 +325,7 @@ def _rules_recommend(issue: dict) -> dict:
     elif issue["type"] == "long_uptime":
         rec["employee_message"] = ("Your laptop hasn't been restarted in a while. Restarting at a convenient "
                                    "time (after saving your work) lets updates finish and frees resources.")
-    elif issue["type"] == "slow_app":
+    elif issue["type"] == "slow_app" and "simulated_restart_app" in allowed_actions():
         rec.update(recommended_action="simulated_restart_app",
                    employee_message="Restarting the app may help.")
     elif issue["type"] == "low_disk":
@@ -340,12 +359,12 @@ def recommend(issue: dict) -> dict:
         "evidence": issue.get("evidence"),
         "safe_to_kill": sorted(config.SAFE_TO_KILL),
         "safe_to_close": sorted(config.SAFE_TO_CLOSE),
-        "allowed_actions": list(ALLOWED_ACTIONS),
+        "allowed_actions": list(allowed_actions()),
     }
     backend = backend_name()
     if backend != "rules":
         try:
-            raw = _ask(RECOMMEND_SYSTEM, json.dumps(payload), RECOMMEND_SCHEMA)
+            raw = _ask(recommend_system(), json.dumps(payload), recommend_schema())
             rec = _parse_json(raw)
             rec["source"] = backend
             return validate(rec)

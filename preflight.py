@@ -33,10 +33,12 @@ def checks() -> list[tuple[str, bool, str]]:
         0 < config.RAM_WARN_PCT < config.RAM_CRIT_PCT <= 100,
         f"warning {config.RAM_WARN_PCT:g}%, critical {config.RAM_CRIT_PCT:g}%",
     ))
+    cli_outside_demo = config.AI_BACKEND == "claude_cli" and not config.DEMO_MODE
     results.append((
         "AI backend setting",
-        config.AI_BACKEND in VALID_BACKENDS,
-        config.AI_BACKEND,
+        config.AI_BACKEND in VALID_BACKENDS and not cli_outside_demo,
+        "claude_cli (Claude Code CLI) is development-only: set DEX_DEMO=1 or choose api_key, wif or rules"
+        if cli_outside_demo else config.AI_BACKEND,
     ))
     unsafe_names = [
         name for name in config.SAFE_TO_KILL
@@ -44,10 +46,16 @@ def checks() -> list[tuple[str, bool, str]]:
     ]
     results.append((
         "safe process allow-list",
-        bool(config.SAFE_TO_KILL) and not unsafe_names,
-        "configured: " + ", ".join(sorted(config.SAFE_TO_KILL))
-        if config.SAFE_TO_KILL and not unsafe_names
-        else "must contain process names only, not paths",
+        not unsafe_names,
+        "must contain process names only, not paths" if unsafe_names
+        else "configured: " + (", ".join(sorted(config.SAFE_TO_KILL)) or "(empty: end_process disabled)"),
+    ))
+    demo_only = sorted((config.SAFE_TO_KILL | config.SAFE_TO_CLOSE) & config.DEMO_ONLY_PROCESSES)
+    results.append((
+        "demo-only processes",
+        config.DEMO_MODE or not demo_only,
+        f"{', '.join(demo_only)} may only be allow-listed in demo mode (DEX_DEMO=1)"
+        if demo_only and not config.DEMO_MODE else ("demo mode" if config.DEMO_MODE else "none allow-listed"),
     ))
     close_bad = [n for n in config.SAFE_TO_CLOSE if Path(n).name != n or n in {".", ".."}]
     results.append((

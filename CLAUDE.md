@@ -89,8 +89,8 @@ In production, a signal that isn't measured is reported as unavailable, never fa
 
 ## Production gaps (to do)
 Done items get ticked here.
-- [ ] `DEX_DEMO` flag in `config.py`; gate every demo piece listed above.
-- [ ] Remove Path B from production backend selection (dev/demo only).
+- [x] `DEX_DEMO` flag in `config.py`; gate every demo piece listed above.
+- [x] Remove Path B from production backend selection (dev/demo only).
 - [ ] Move tests to pytest (currently `unittest` in `tests/test_production.py`); add pytest to
       `requirements-dev.txt`; cover rules, actions (allow-list, dry run, approve/reject), verify
       verdicts, ai fallback and validation, timing, chat (propose-only), db.
@@ -104,6 +104,11 @@ Done items get ticked here.
 
 ## Architecture (what exists)
 - `config.py` - all settings and thresholds, env-overridable; loads `.env` (real env vars win).
+  `DEMO_MODE` (DEX_DEMO=1) drives every demo piece: SAFE_TO_KILL default (`leaky.py`, else empty),
+  `SIMULATE_APP` (else app_response_time is recorded as None/unavailable, so no slow_app issue),
+  CALENDAR_PATH (calendar.json, else None unless DEX_CALENDAR_PATH is set), `ai.allowed_actions()`
+  (simulated_restart_app only in demo), Path B auto-selection, and the dashboard's demo controls.
+  Preflight fails on leaky.py or DEX_AI_BACKEND=claude_cli outside demo mode.
 - `db.py` - SQLite (WAL). Tables: metrics, feedback, issues, actions, verifications.
   Issue statuses: open, deferred, approved, rejected, improved, unresolved, inconclusive, cleared.
 - `collector.py` - psutil snapshot: cpu_usage (detail.top_processes: CPU summed per program name,

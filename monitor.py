@@ -98,7 +98,8 @@ if __name__ == "__main__":
         top = readings[1]["detail"]["top_processes"][0]
         print(f"{readings[0]['ts']}  CPU {v['cpu_usage']:5.1f}%  RAM {v['memory_usage']:5.1f}%  "
               f"disk free {v['disk_free']:5.1f}%  latency {v['network_latency']} ms  "
-              f"{config.SIM_APP_NAME} {v['app_response_time']} s (sim)  top: {top['name']} {top['rss_mb']} MB")
+              + (f"{config.SIM_APP_NAME} {v['app_response_time']} s (sim)  " if config.SIMULATE_APP else "")
+              + f"top: {top['name']} {top['rss_mb']} MB")
 
     m.add_listener(print_summary)
     m.start()

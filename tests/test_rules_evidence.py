@@ -98,9 +98,19 @@ class GrowingProcessTests(DbTestCase):
     def test_fallback_recommendation_targets_the_growing_safe_process(self):
         self._memory(60, 92, _leak_procs)
         rules.check_memory()
-        rec = ai._rules_recommend(db.active_issue("memory_pressure"))
+        with patch.object(config, "SAFE_TO_KILL", {"leaky.py"}):  # demo-mode allow-list
+            rec = ai._rules_recommend(db.active_issue("memory_pressure"))
         self.assertEqual((rec["recommended_action"], rec["action_target"]), ("end_process", "leaky.py"))
         self.assertIn("keeps using more memory", rec["employee_message"])
+
+    def test_without_demo_list_the_largest_closable_app_is_the_fallback(self):
+        self._memory(60, 92, _leak_procs)
+        rules.check_memory()
+        with patch.object(config, "SAFE_TO_KILL", set()), \
+             patch.object(config, "SAFE_TO_CLOSE", {"chrome.exe"}):
+            rec = ai._rules_recommend(db.active_issue("memory_pressure"))
+        self.assertEqual((rec["recommended_action"], rec["action_target"]), ("close_app", "chrome.exe"))
+        self.assertIn("is using a lot of memory", rec["employee_message"])  # not "keeps growing"
 
     def test_fallback_does_not_end_an_unlisted_growing_process(self):
         self._memory(60, 92, lambda i, n: [{"pid": 30, "name": "slack.exe",

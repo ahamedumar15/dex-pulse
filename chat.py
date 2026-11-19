@@ -34,7 +34,8 @@ You cannot change anything on the device. To fix something, call propose_fix: th
 employee a card with a preview and Approve / Reject buttons. Only their click runs the fix; never say you ran it.
 If the employee describes a problem in their own words (e.g. "Teams keeps freezing"), call check_my_experience
 with their words so it is logged as feedback and the device is re-checked right away.
-{config.SIM_APP_NAME} response times are simulated for the demo; say so if you mention them.
+{f"{config.SIM_APP_NAME} response times are simulated for the demo; say so if you mention them."
+ if config.SIMULATE_APP else "App response time is not measured on this device; never guess it."}
 Keep answers short: 2-5 sentences or a few bullets. Plain language, no jargon. Times are UTC."""
 
 
@@ -45,7 +46,7 @@ def get_status() -> dict:
     latest = db.latest_metrics()
     status = {k: {"value": v["value"], "unit": v["unit"], "at": v["ts"]} for k, v in latest.items()}
     if "app_response_time" in status:
-        status["app_response_time"]["note"] = "simulated"
+        status["app_response_time"]["note"] = "simulated (demo)" if config.SIMULATE_APP else "not measured"
     active = db.list_issues(since_minutes=240, statuses=db.ACTIVE_STATUSES)
     return {"signals": status,
             "open_issues": [{"id": i["id"], "type": i["type"], "severity": i["severity"],
@@ -327,10 +328,13 @@ def _answer_rules(question: str, history: list[dict]) -> str:
 
     if _has(q, "slow", "why", "status", "how is", "health", "problem", "wrong", "ok", "okay", "laggy", "lag"):
         if open_issues:
+            sim = f" {config.SIM_APP_NAME} response is simulated." if config.SIMULATE_APP else ""
             return ("Here's what I measured:\n" + "\n".join(f"- {_fmt_issue(i)}" for i in open_issues)
-                    + f"\n(Likely factors, not proven causes. {config.SIM_APP_NAME} response is simulated.)")
+                    + f"\n(Likely factors, not proven causes.{sim})")
+        app = (f", {config.SIM_APP_NAME} {val('app_response_time')} s (simulated)" if config.SIMULATE_APP else "")
+        net = f"network {val('network_latency')} ms" if val("network_latency") is not None else "network not measured"
         return (f"Nothing is above a threshold right now: memory {val('memory_usage')}%, CPU {val('cpu_usage')}%, "
-                f"network {val('network_latency')} ms, {config.SIM_APP_NAME} {val('app_response_time')} s (simulated). "
+                f"{net}{app}. "
                 "If it still feels slow, use Check now on the Overview tab so I can log it.")
 
     return ("I can answer questions about your device from what I've measured, for example: "

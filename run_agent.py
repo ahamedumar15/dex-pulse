@@ -20,15 +20,16 @@ def main() -> None:
 
     def print_reading(readings):
         v = {r["signal_type"]: r["value"] for r in readings}
-        print(f"  RAM {v['memory_usage']:5.1f}%  CPU {v['cpu_usage']:5.1f}%  "
-              f"{config.SIM_APP_NAME} {v['app_response_time']} s (sim)  "
+        app = f"{config.SIM_APP_NAME} {v['app_response_time']} s (sim)  " if config.SIMULATE_APP else ""
+        print(f"  RAM {v['memory_usage']:5.1f}%  CPU {v['cpu_usage']:5.1f}%  {app}"
               f"latency {v['network_latency']} ms  disk free {v['disk_free']}%")
 
     m, owner = agent.start(extra_listeners=[print_reading])
     if not owner:
         print("DEX Pulse is already monitoring in another window (dashboard or desktop app). Exiting.")
         return
-    print(f"DEX Pulse running on {config.DEVICE_ID} (AI backend: {ai.backend_name()}). Ctrl+C to stop.")
+    mode = "  [DEMO MODE]" if config.DEMO_MODE else ""
+    print(f"DEX Pulse running on {config.DEVICE_ID} (AI backend: {ai.backend_name()}).{mode} Ctrl+C to stop.")
     print("Use `python act.py list` / `show N` / `approve N` in another terminal.")
     try:
         while True:

@@ -28,10 +28,17 @@ class ProductionChecksTests(unittest.TestCase):
         self.assertFalse(preview["allowed"])
         self.assertIn("not an allowed action", preview["will"])
 
-    def test_simulated_action_has_a_preview(self):
-        preview = actions.dry_run("simulated_restart_app", None)
+    def test_simulated_action_has_a_preview_in_demo_mode(self):
+        with patch.object(config, "DEMO_MODE", True):
+            preview = actions.dry_run("simulated_restart_app", None)
         self.assertTrue(preview["allowed"])
         self.assertIn("nothing changes", preview["will"])
+
+    def test_simulated_action_is_blocked_outside_demo_mode(self):
+        with patch.object(config, "DEMO_MODE", False):
+            preview = actions.dry_run("simulated_restart_app", None)
+        self.assertFalse(preview["allowed"])
+        self.assertIn("not an allowed action", preview["will"])
 
 
 class AgentLifecycleTests(unittest.TestCase):

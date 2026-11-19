@@ -77,7 +77,7 @@ def dry_run(action: str, target: str | None) -> dict:
     """Preview exactly what an action would do. Changes nothing."""
     preview = {"action": action, "target": target, "allowed": False, "will": "", "details": {},
                "warnings": [], "rollback": ROLLBACK.get(action, "")}
-    if action not in ai.ALLOWED_ACTIONS:
+    if action not in ai.allowed_actions():
         preview["will"] = f"Blocked: '{action}' is not an allowed action."
         return preview
 

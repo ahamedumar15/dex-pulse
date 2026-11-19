@@ -178,21 +178,25 @@ def header():
 
     latest = db.latest_metrics()
     val = lambda k: (latest.get(k) or {}).get("value")
-    cols = st.columns(5)
     vitals = [
         ("Memory", "memory_usage", "%", config.RAM_WARN_PCT, TEAL, False),
-        (f"{config.SIM_APP_NAME} response*", "app_response_time", " s", config.APP_SLOW_SEC, TEAL, False),
         ("CPU", "cpu_usage", "%", None, "#5B6B7E", False),
         ("Network latency", "network_latency", " ms", config.LATENCY_WARN_MS, "#5B6B7E", False),
         ("Free disk", "disk_free", "%", config.DISK_WARN_FREE_PCT, "#5B6B7E", True),
     ]
+    if config.SIMULATE_APP:  # demo mode only: the simulated collaboration-app signal
+        vitals.insert(1, (f"{config.SIM_APP_NAME} response*", "app_response_time", " s",
+                          config.APP_SLOW_SEC, TEAL, False))
+    cols = st.columns(len(vitals))
     for col, (label, sig, unit, thr, color, invert) in zip(cols, vitals):
         with col:
             v = val(sig)
-            st.metric(label, "-" if v is None else f"{v:g}{unit}")
+            # "-" before the first reading; "Not measured" when a reading came back empty
+            shown = "-" if sig not in latest else "Not measured" if v is None else f"{v:g}{unit}"
+            st.metric(label, shown)
             sparkline(sig, thr, color, invert)
-    st.caption(f"*{config.SIM_APP_NAME} response is simulated from memory pressure for the demo. "
-               "Dashed lines are thresholds.")
+    st.caption((f"*{config.SIM_APP_NAME} response is simulated from memory pressure (demo mode). "
+                if config.SIMULATE_APP else "") + "Dashed lines are thresholds.")
 
     # issue picker shared by the screens below
     issues = db.list_issues(since_minutes=240)
@@ -555,6 +559,9 @@ def friction_replay():
 
 with st.sidebar:
     st.markdown("### DEX Pulse")
+    if config.DEMO_MODE:
+        st.warning("**Demo mode** (DEX_DEMO=1): simulated signals and demo controls are on.",
+                   icon=":material/science:")
     st.caption(f"Device {config.DEVICE_ID}")
     st.write(f"AI: {SOURCE_LABEL.get(ai.backend_name(), ai.backend_name())}")
     if owns_monitor:
@@ -565,45 +572,49 @@ with st.sidebar:
             st.caption(f"Last reading: {local_time(monitor.last_tick_ts)}")
     else:
         st.write("Monitor: running in the DEX Pulse desktop app")
-    with st.expander("Demo readiness", expanded=False):
-        backend = ai.backend_name()
-        ai_ready = backend != "rules"
-        checks = [
-            ("Python dependencies", True, "Installed"),
-            ("Monitor", monitor.running, "Running" if monitor.running else "Stopped"),
-            ("Database", config.DB_PATH.parent.exists(), str(config.DB_PATH)),
-            ("AI backend", ai_ready, SOURCE_LABEL.get(backend, backend)),
-        ]
-        for label, ready, detail in checks:
-            icon = "✅" if ready else "⚠️"
-            st.markdown(f"{icon} **{label}**: {detail}")
-        if not ai_ready:
-            st.caption("The app still works with deterministic rule-based explanations. "
-                       "Add ANTHROPIC_API_KEY to .env and restart Streamlit for Claude.")
-        st.markdown("**Guided demo**")
-        st.caption("1. Keep this dashboard running. 2. In a second terminal, start the leak. "
-                   "3. Wait for an issue, preview the fix, then approve it.")
-        st.code(
-            "cd \"C:\\Personal Projects\\dex-pulse\"\n"
-            ".venv\\Scripts\\Activate.ps1\n"
-            "python leaky.py --target 91 --rate 200",
-            language="powershell",
-        )
-        st.caption("Stop the demo with Ctrl+C, or approve the allow-listed fix from the app.")
+    if config.DEMO_MODE:
+        with st.expander("Demo readiness", expanded=False):
+            backend = ai.backend_name()
+            ai_ready = backend != "rules"
+            checks = [
+                ("Python dependencies", True, "Installed"),
+                ("Monitor", monitor.running, "Running" if monitor.running else "Stopped"),
+                ("Database", config.DB_PATH.parent.exists(), str(config.DB_PATH)),
+                ("AI backend", ai_ready, SOURCE_LABEL.get(backend, backend)),
+            ]
+            for label, ready, detail in checks:
+                icon = "✅" if ready else "⚠️"
+                st.markdown(f"{icon} **{label}**: {detail}")
+            if not ai_ready:
+                st.caption("The app still works with deterministic rule-based explanations. "
+                           "Add ANTHROPIC_API_KEY to .env and restart Streamlit for Claude.")
+            st.markdown("**Guided demo**")
+            st.caption("1. Keep this dashboard running. 2. In a second terminal, start the leak. "
+                       "3. Wait for an issue, preview the fix, then approve it.")
+            st.code(
+                "cd \"C:\\Personal Projects\\dex-pulse\"\n"
+                ".venv\\Scripts\\Activate.ps1\n"
+                "python leaky.py --target 91 --rate 200",
+                language="powershell",
+            )
+            st.caption("Stop the demo with Ctrl+C, or approve the allow-listed fix from the app.")
     st.caption("Collected: performance counters and process names only. "
                "No keystrokes, screenshots, messages, files or browsing data.")
     cal = timing.calendar_status()
-    if cal["busy_now"]:
+    if not cal["configured"]:
+        st.write("Calendar: not connected (fixes are offered straight away)")
+    elif cal["busy_now"]:
         st.write(f"Calendar: in a meeting until {cal['busy_until']}")
-        if st.button("End meeting now"):
+        if config.DEMO_MODE and st.button("End meeting now"):
             timing.end_meeting_now()
             st.rerun()
     else:
         st.write("Calendar: free" + (f" (next busy {cal['next_busy_start']})" if cal["next_busy_start"] else ""))
+    if config.DEMO_MODE and not cal["busy_now"]:
         if st.button(f"Start {config.DEMO_MEETING_MIN:g}-minute demo meeting"):
             timing.start_demo_meeting()
             st.rerun()
-    if st.button("Clear demo data"):
+    if config.DEMO_MODE and st.button("Clear demo data"):
         db.reset_db()
         st.session_state["selected_issue"] = None
         st.session_state["chat"] = []
