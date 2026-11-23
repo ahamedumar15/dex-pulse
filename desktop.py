@@ -199,9 +199,44 @@ class ChatApi:
         webbrowser.open(config.DASHBOARD_URL)
 
 
+DWMWA_SYSTEMBACKDROP_TYPE = 38   # Windows 11 22H2+
+DWMSBT_NONE = 1
+
+
+def _clear_backdrop(hwnd: int, dwmapi=None) -> bool:
+    """Turn off the Windows 11 system backdrop (Mica) for one window. Returns True on success.
+
+    In dark mode pywebview gives every window a Mica backdrop. Windows paints it over the
+    window's whole rectangle and ignores the circle region, so the round button showed a
+    dark-grey box around it. Older Windows versions don't know the attribute; that is fine.
+    """
+    try:
+        dwmapi = dwmapi or ctypes.windll.dwmapi
+        value = ctypes.c_int(DWMSBT_NONE)
+        return dwmapi.DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ctypes.byref(value),
+                                            ctypes.sizeof(value)) == 0
+    except Exception as exc:
+        log.debug("Could not turn off the window backdrop: %s", exc)
+        return False
+
+
+def _keep_backdrop_off(hwnd: int) -> None:
+    """pywebview re-applies Mica when the Windows theme changes; switch it off again after it.
+
+    Our handler is added after pywebview's own (which it adds when the window is created),
+    so it runs last and wins.
+    """
+    try:
+        from Microsoft.Win32 import SystemEvents  # pythonnet, already loaded by pywebview on Windows
+        SystemEvents.UserPreferenceChanged += lambda _sender, _event: _clear_backdrop(hwnd)
+    except Exception as exc:
+        log.debug("Could not watch for theme changes: %s", exc)
+
+
 def _make_round(window) -> None:
     """Clip the button window to a circle (Windows). pywebview's transparent windows
-    show a grey square on Windows, so a window region is used instead."""
+    show a grey square on Windows, so a window region is used instead, and the system
+    backdrop that would still paint the full rectangle is turned off."""
     try:
         hwnd = window.native.Handle.ToInt32()
         scale = webview.screens[0].scale if webview.screens else 1.0
@@ -210,6 +245,9 @@ def _make_round(window) -> None:
         ctypes.windll.user32.SetWindowRgn(hwnd, region, True)  # the window now owns the region
     except Exception:
         log.exception("Could not make the bot button round; it stays square")
+        return
+    _clear_backdrop(hwnd)
+    _keep_backdrop_off(hwnd)
 
 
 _resizable_done: set[int] = set()
