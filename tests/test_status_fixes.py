@@ -117,11 +117,13 @@ class MonitorOwnerTests(_TempDb):
     def test_owner_role_names_the_process_that_monitors(self):
         db.set_state("monitor_owner", {"role": "terminal agent"})
         self.assertEqual(agent.owner_role(), "terminal agent")
+        self.assertEqual(agent.monitor_location(), "the DEX Pulse terminal agent")
 
     def test_unknown_or_missing_owner_is_neutral(self):
-        self.assertEqual(agent.owner_role(), "another DEX Pulse window")
+        self.assertIsNone(agent.owner_role())
+        self.assertEqual(agent.monitor_location(), "another DEX Pulse window")
         db.set_state("monitor_owner", {"role": "<script>"})
-        self.assertEqual(agent.owner_role(), "another DEX Pulse window")
+        self.assertEqual(agent.monitor_location(), "another DEX Pulse window")
 
     def test_start_records_role_when_it_takes_the_lock(self):
         fake = unittest.mock.MagicMock()

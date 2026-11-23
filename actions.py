@@ -271,12 +271,43 @@ def reject(issue_id: int, approver: str = "employee", reason: str = "") -> None:
     log.info("Issue #%s rejected by %s", issue_id, approver)
 
 
+def _fix_key(issue: dict) -> tuple[str, str] | None:
+    """(action, target) of an issue's prepared fix, or None when there is nothing to run."""
+    rec = (issue.get("ai_summary") or {}).get("recommendation")
+    if not rec or rec["recommended_action"] == "none":
+        return None
+    return rec["recommended_action"], (rec.get("action_target") or "").lower()
+
+
+def covered_by(issue: dict, verifying: list[dict] | None = None) -> int | None:
+    """The id of an issue whose identical fix already ran and is being verified now.
+
+    Example: leaky.py causes memory_pressure and slow_app, both proposing to end it.
+    Once the memory fix runs, slow_app is no longer a fix waiting for a decision; the
+    rules clear it after CLEAR_SEC of healthy readings, or it waits again after the
+    verdict if it is still slow. This only changes how the issue is presented.
+    """
+    if issue.get("status") not in ("open", "deferred"):
+        return None
+    key = _fix_key(issue)
+    if key is None:
+        return None
+    if verifying is None:
+        verifying = db.issues_with_status("approved")
+    for other in verifying:
+        if other["id"] != issue["id"] and other["status"] == "approved" and _fix_key(other) == key:
+            return other["id"]
+    return None
+
+
 def fixes_waiting() -> list[dict]:
     """Open/deferred issues whose prepared fix can run (what the bot buttons count)."""
+    verifying = db.issues_with_status("approved")
     out = []
     for i in db.list_issues(since_minutes=240, statuses=("open", "deferred")):
         rec = (i.get("ai_summary") or {}).get("recommendation")
-        if rec and rec["recommended_action"] != "none" and rec["dry_run"].get("allowed"):
+        if (rec and rec["recommended_action"] != "none" and rec["dry_run"].get("allowed")
+                and covered_by(i, verifying) is None):
             out.append(i)
     return out
 

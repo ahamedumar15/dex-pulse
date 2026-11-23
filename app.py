@@ -21,6 +21,7 @@ import db
 import rules
 import score
 import timing
+import ui_model
 
 st.set_page_config(page_title="DEX Pulse", page_icon="🩺", layout="wide")
 
@@ -43,6 +44,38 @@ html, body, [class*="css"], .stMarkdown, .stButton button, input, textarea {{
 .pill.rejected, .pill.cleared {{ color: #6B7785; }}
 .quiet {{ color: #5B6B7E; font-size: .92rem; }}
 .preview {{ background: {MIST}; border-left: 4px solid {TEAL}; padding: .8rem 1rem; border-radius: 6px; }}
+/* ---- issue cards (Overview): severity stripe on the left ---- */
+[class*="st-key-issue_"] {{ border-left: 5px solid {TEAL} !important; border-radius: 10px; }}
+[class*="st-key-issue_warning_"] {{ border-left-color: {AMBER} !important; }}
+[class*="st-key-issue_critical_"] {{ border-left-color: {RED} !important; }}
+.card-title {{ font-size: 1.08rem; font-weight: 700; color: {INK}; margin: 0; }}
+.card-meta {{ font-size: .85rem; color: #5B6B7E; margin: .1rem 0 .35rem; }}
+.sev {{ display: inline-block; font-size: .72rem; font-weight: 700; letter-spacing: .04em;
+  text-transform: uppercase; padding: .05rem .45rem; border-radius: 4px; color: #fff; background: {TEAL}; }}
+.sev.warning {{ background: {AMBER}; }} .sev.critical {{ background: {RED}; }}
+.fix-line {{ font-size: .95rem; color: #33445A; margin: .15rem 0 .4rem; }}
+/* ---- confirm step before a fix runs ---- */
+[class*="st-key-confirm_"] {{ background: #FFF8EC; border: 1px solid #F1D7A6 !important;
+  border-left: 5px solid {AMBER} !important; border-radius: 8px; }}
+.confirm-title {{ font-weight: 700; color: {INK}; margin: 0 0 .2rem; }}
+/* ---- progress tracker: Detected -> Fix ready -> Approved -> Measuring -> Verdict ---- */
+.steps {{ display: flex; gap: .35rem; margin: .2rem 0 1rem; flex-wrap: wrap; }}
+.step {{ flex: 1 1 110px; border-top: 4px solid #D5DDE5; padding-top: .35rem; min-width: 96px; }}
+.step .lbl {{ font-weight: 700; font-size: .9rem; color: #8592A0; }}
+.step .det {{ font-size: .78rem; color: #8592A0; }}
+.step.done {{ border-top-color: {TEAL}; }} .step.done .lbl {{ color: {INK}; }}
+.step.current {{ border-top-color: {AMBER}; }} .step.current .lbl {{ color: {AMBER}; }}
+.step.stopped {{ border-top-color: #9AA7B5; }} .step.stopped .lbl {{ color: #5B6B7E; }}
+.step.current .lbl::after {{ content: " ●"; animation: dex-pulse 1.4s ease-in-out infinite; }}
+@keyframes dex-pulse {{ 50% {{ opacity: .25; }} }}
+/* ---- verdict banner (Outcome) ---- */
+.verdict {{ border-radius: 10px; padding: .9rem 1.1rem; margin: .2rem 0 .8rem; border: 1px solid; }}
+.verdict .v-title {{ font-size: 1.35rem; font-weight: 700; margin: 0; }}
+.verdict .v-reason {{ margin: .15rem 0 0; color: #33445A; }}
+.verdict.improved {{ background: #EDF7EE; border-color: #B9DDBB; }} .verdict.improved .v-title {{ color: {GREEN}; }}
+.verdict.unresolved {{ background: #FDEEEC; border-color: #F2C2BC; }} .verdict.unresolved .v-title {{ color: {RED}; }}
+.verdict.inconclusive {{ background: #FFF8EC; border-color: #F1D7A6; }}
+.verdict.inconclusive .v-title {{ color: {AMBER}; }}
 .replay-marker {{ font-size: 1.65rem; line-height: 1; margin-bottom: .15rem; }}
 .replay-marker.complete {{ color: {TEAL}; }} .replay-marker.pending {{ color: #9AA7B5; }}
 
@@ -75,6 +108,7 @@ html, body, [class*="css"], .stMarkdown, .stButton button, input, textarea {{
 [class*="st-key-fixcard_"] .fix-title {{ font-weight: 700; color: {INK}; }}
 [class*="st-key-fixcard_"] .fix-body {{ font-size: .92rem; color: #33445A; margin: .2rem 0 0; }}
 @media (prefers-reduced-motion: reduce) {{
+  .step.current .lbl::after {{ animation: none; }}
   .st-key-chat_panel {{ animation: none; }}
   .st-key-chat_fab button {{ transition: none; }} }}
 </style>
@@ -123,13 +157,24 @@ def rec_of(issue: dict | None) -> dict | None:
     return ((issue or {}).get("ai_summary") or {}).get("recommendation")
 
 
-def history_df(signal: str, minutes: float = 5) -> pd.DataFrame:
-    rows = db.get_history(signal, minutes)
+LOCAL_TZ = datetime.now().astimezone().tzinfo
+
+
+def to_local(values) -> pd.Series:
+    """UTC ISO strings -> naive local times, so chart axes match the clock on the laptop."""
+    return pd.to_datetime(pd.Series(values), utc=True).dt.tz_convert(LOCAL_TZ).dt.tz_localize(None)
+
+
+def frame(rows: list[dict]) -> pd.DataFrame:
     if not rows:
         return pd.DataFrame(columns=["time", "value"])
     df = pd.DataFrame(rows)[["ts", "value"]].dropna()
-    df["time"] = pd.to_datetime(df["ts"], utc=True).dt.tz_convert(None)
+    df["time"] = to_local(df["ts"]).values
     return df
+
+
+def history_df(signal: str, minutes: float = 5) -> pd.DataFrame:
+    return frame(db.get_history(signal, minutes))
 
 
 def sparkline(signal: str, threshold: float | None, color: str, invert: bool = False):
@@ -151,13 +196,91 @@ def selected_issue() -> dict | None:
     return db.get_issue(iid) if iid else None
 
 
+def fix_label(rec: dict) -> str:
+    return ACTION_LABEL[rec["recommended_action"]].format(target=rec.get("action_target"))
+
+
+def progress(issue: dict) -> None:
+    """Detected -> Fix ready -> Approved -> Measuring -> Verdict, for the selected issue."""
+    vers = db.list_verifications(issue_id=issue["id"])
+    cells = []
+    for s in ui_model.progress_steps(issue, vers[0] if vers else None):
+        det = s["detail"] or ""
+        if det and det[:4].isdigit() and "T" in det:  # an ISO time
+            det = local_time(det)
+        cells.append(f"<div class='step {s['state']}'><div class='lbl'>{s['label']}</div>"
+                     f"<div class='det'>{html.escape(str(det))}</div></div>")
+    st.markdown(f"<div class='steps'>{''.join(cells)}</div>", unsafe_allow_html=True)
+
+
+def fix_controls(issue: dict, where: str, approver: str = "employee") -> None:
+    """Approve (two steps: ask, then confirm with the preview) or Reject one issue's fix.
+
+    Only these clicks run a fix. The dry run shown in the confirm step is recomputed
+    by actions.approve() before anything executes.
+    """
+    key = f"{where}_{issue['id']}"
+    iid = issue["id"]
+    ss = st.session_state
+    note = ss.pop(f"note_{key}", None)
+    if note:
+        (st.success if note[0] == "ok" else st.info if note[0] == "info" else st.error)(note[1])
+    rec = rec_of(issue)
+    status = issue["status"]
+    if not rec or status not in ("open", "deferred"):
+        return
+    action, d = rec["recommended_action"], rec["dry_run"]
+    can_run = action != "none" and d.get("allowed")
+
+    # Button callbacks run before the next redraw, so each click shows its result at once.
+    def ask():
+        ss[f"confirm_{key}"] = True
+
+    def cancel():
+        ss.pop(f"confirm_{key}", None)
+
+    def run():
+        ss.pop(f"confirm_{key}", None)
+        res = actions.approve(iid, approver=approver)
+        ss[f"note_{key}"] = (
+            ("ok", f"Done: {res['result']}. Measuring for {int(config.VERIFY_WAIT_SEC)} s "
+                   "to check whether it helped.") if res["executed"]
+            else ("err", f"Fix not run: {res['reason']}"))
+
+    def reject():
+        ss.pop(f"confirm_{key}", None)
+        actions.reject(iid, approver=approver)
+        ss[f"note_{key}"] = ("info", "Rejected. Nothing was changed on your device.")
+
+    if can_run and ss.get(f"confirm_{key}"):
+        with st.container(border=True, key=f"confirm_{key}"):
+            st.markdown(f"<p class='confirm-title'>Run this fix now?</p>"
+                        f"<div class='fix-line'>{html.escape(d['will'])}</div>"
+                        + "".join(f"<div class='fix-line'>⚠ {html.escape(w)}</div>" for w in d.get("warnings", []))
+                        + f"<div class='fix-line quiet'>Undo: {html.escape(d.get('rollback') or '-')}</div>",
+                        unsafe_allow_html=True)
+            c1, c2, _ = st.columns([1.2, 1, 1.6])
+            c1.button("Yes, run it", type="primary", icon=":material/check:", key=f"yes_{key}",
+                      width="stretch", on_click=run)
+            c2.button("Cancel", key=f"cancel_{key}", width="stretch", on_click=cancel)
+        return
+
+    c1, c2, _ = st.columns([1.3, 1, 1.5])
+    if can_run:
+        c1.button("Fix now anyway" if status == "deferred" else "Approve fix", type="primary",
+                  icon=":material/build:", key=f"approve_{key}", width="stretch", on_click=ask)
+    c2.button("Reject" if action != "none" else "Dismiss", icon=":material/close:", key=f"reject_{key}",
+              width="stretch", on_click=reject)
+
+
 # ---------------- header: status sentence + vitals strip ----------------
 
 @st.fragment(run_every=REFRESH)
 def header():
     active = db.list_issues(since_minutes=240, statuses=db.ACTIVE_STATUSES)
     verifying = [i for i in active if i["status"] == "approved"]
-    waiting = [i for i in active if i["status"] in ("open", "deferred")]
+    waiting = [i for i in active if i["status"] in ("open", "deferred")
+               and actions.covered_by(i, verifying) is None]
     if verifying:
         cls, title = "", "Checking whether the fix worked…"
         sub = f"Measuring for {int(config.VERIFY_WAIT_SEC)} seconds after the fix before giving a verdict."
@@ -224,23 +347,53 @@ def header():
 
 # ---------------- screen 1: overview ----------------
 
+def issue_card(i: dict, active: list[dict]) -> None:
+    """One open issue: severity, what was measured, the suggested fix and its buttons."""
+    rec = rec_of(i)
+    with st.container(border=True, key=f"issue_{i['severity']}_{i['id']}"):
+        st.markdown(f"<p class='card-title'><span class='sev {i['severity']}'>{i['severity']}</span> "
+                    f"#{i['id']} {HEADLINE.get(i['type'], i['type'])} {pill(i['status'])}</p>"
+                    f"<p class='card-meta'>Detected {local_time(i['ts'])} · "
+                    f"{html.escape(i['evidence']['summary'])}</p>", unsafe_allow_html=True)
+        if not rec:
+            st.caption("Preparing a recommendation…")
+            return
+        if i["status"] == "approved":
+            st.caption(f"{fix_label(rec)} ran. Measuring the result (about {int(config.VERIFY_WAIT_SEC)} s)…")
+            fix_controls(i, "ov")  # shows the confirmation note once
+            return
+        cover = actions.covered_by(i, [a for a in active if a["status"] == "approved"])
+        if cover:
+            st.caption(f"Re-checking after the fix for #{cover}. {fix_label(rec)} already ran; this clears "
+                       f"by itself once the signal stays healthy for {int(config.CLEAR_SEC)} s.")
+            return
+        timing_note = (i.get("ai_summary") or {}).get("timing") or {}
+        held = (f" Held until your meeting ends at {timing_note.get('until', '-')}, so you aren't interrupted."
+                if i["status"] == "deferred" else "")
+        dup = ui_model.duplicate_of(i, active)
+        if rec["recommended_action"] == "none":
+            st.markdown(f"<div class='fix-line'>{html.escape(rec['employee_message'])}{held}</div>",
+                        unsafe_allow_html=True)
+        else:
+            st.markdown(f"<div class='fix-line'><b>Suggested fix:</b> {html.escape(fix_label(rec))}. "
+                        f"{html.escape(rec['dry_run']['will'])}{held}</div>", unsafe_allow_html=True)
+        if dup:
+            st.caption(f"Same fix as #{dup}. Approve it there; this issue is re-checked afterwards.")
+            return
+        fix_controls(i, "ov")
+
+
 @st.fragment(run_every=REFRESH)
 def overview():
     left, right = st.columns([3, 2], gap="large")
     with left:
         st.subheader("Open issues")
-        active = db.list_issues(since_minutes=240, statuses=db.ACTIVE_STATUSES)
+        active = sorted(db.list_issues(since_minutes=240, statuses=db.ACTIVE_STATUSES),
+                        key=lambda i: (i["severity"] != "critical", PRIORITY.get(i["type"], 9), i["id"]))
         if not active:
             st.write("No open issues. If something feels slow, tell DEX Pulse below.")
         for i in active:
-            rec = rec_of(i)
-            fix = (ACTION_LABEL[rec["recommended_action"]].format(target=rec.get("action_target"))
-                   if rec else "Preparing a recommendation…")
-            if i["status"] == "deferred":
-                fix += f" (held until your meeting ends at {((i.get('ai_summary') or {}).get('timing') or {}).get('until', '-')})"
-            st.markdown(f"**#{i['id']} {HEADLINE.get(i['type'], i['type'])}** {pill(i['status'])}  \n"
-                        f"<span class='quiet'>{i['evidence']['summary']}. Suggested: {fix}.</span>",
-                        unsafe_allow_html=True)
+            issue_card(i, active)
 
         st.subheader("Check my digital experience")
         with st.form("check", clear_on_submit=True, border=False):
@@ -319,8 +472,9 @@ def investigation():
         if rec.get("alternatives"):
             st.markdown("Other possible explanations")
             st.write("\n".join(f"- {f}" for f in rec["alternatives"]))
-        if rec.get("ai_error"):
-            st.caption(f"Claude was unavailable, so rules were used: {rec['ai_error'][:140]}")
+        note = ui_model.ai_note(rec)
+        if note:
+            st.caption(note)
         st.caption("DEX Pulse reports likely contributing factors, not proven causes.")
 
 
@@ -336,15 +490,15 @@ def recommended_fix():
     if not rec:
         st.info("Preparing a recommendation…")
         return
+    progress(issue)
     d = rec["dry_run"]
-    label = ACTION_LABEL[rec["recommended_action"]].format(target=rec.get("action_target"))
-    st.markdown(f"### {label}")
+    st.markdown(f"### {fix_label(rec)}")
     st.write(rec["employee_message"])
     if rec.get("validation_note"):
         st.warning(f"The suggested fix was replaced by a safe option: {rec['validation_note']}.")
-    st.markdown(f"<div class='preview'><b>Preview:</b> {d['will']}"
-                + "".join(f"<br>⚠ {w}" for w in d.get("warnings", []))
-                + f"<br><span class='quiet'>Undo: {d.get('rollback', '-')}</span></div>",
+    st.markdown(f"<div class='preview'><b>Preview (nothing has run yet):</b> {html.escape(d['will'])}"
+                + "".join(f"<br>⚠ {html.escape(w)}" for w in d.get("warnings", []))
+                + f"<br><span class='quiet'>Undo: {html.escape(d.get('rollback') or '-')}</span></div>",
                 unsafe_allow_html=True)
     st.write("")
 
@@ -355,34 +509,61 @@ def recommended_fix():
                 "The prompt comes back automatically, or you can fix it now anyway.")
     elif tnote.get("decision") == "released":
         st.caption("This was held during a meeting and released when it ended.")
-    if status in ("open", "deferred"):
+    cover = actions.covered_by(issue)
+    if cover:
+        st.info(f"Re-checking after the fix for #{cover}: the same fix already ran. This issue clears by "
+                f"itself once the signal stays healthy for {int(config.CLEAR_SEC)} s; if it doesn't, "
+                "it comes back here after the verdict.")
+    elif status in ("open", "deferred"):
+        active = db.list_issues(since_minutes=240, statuses=("open", "deferred"))
+        dup = ui_model.duplicate_of(issue, active)
+        if dup:
+            st.info(f"Issue #{dup} proposes the same fix. You can approve either one; "
+                    "the other is re-checked afterwards.")
         approver = st.radio("Approving as", ["Employee", "IT administrator"], horizontal=True,
                             key=f"approver_{issue['id']}")
-        c1, c2, c3, _ = st.columns([1.3, 0.7, 1.4, 2])
-        if d.get("allowed") and rec["recommended_action"] != "none":
-            label = "Fix now anyway" if status == "deferred" else "Approve and run fix"
-            if c1.button(label, type="primary", key=f"approve_{issue['id']}"):
-                res = actions.approve(issue["id"], approver=approver.lower())
-                if res["executed"]:
-                    st.success(f"Fix approved and run: {res['result']}. "
-                               f"Checking the result in {int(config.VERIFY_WAIT_SEC)} s.")
-                else:
-                    st.error(f"Fix not run: {res['reason']}")
-        if c2.button("Reject" if rec["recommended_action"] != "none" else "Dismiss",
-                     key=f"reject_{issue['id']}"):
-            actions.reject(issue["id"], approver=approver.lower())
-            st.info("Rejected. Nothing was changed on your device.")
-        if c3.button("Refresh recommendation", key=f"repropose_{issue['id']}"):
+        fix_controls(issue, "rf", approver=approver.lower())
+        if st.button("Ask for a new recommendation", type="tertiary", icon=":material/refresh:",
+                     key=f"repropose_{issue['id']}"):
             with st.spinner("Asking for a new recommendation…"):
                 actions.propose(issue["id"])
             st.rerun(scope="fragment")
     elif status == "approved":
-        st.info("Fix approved and run. Checking the result…")
+        fix_controls(issue, "rf")  # shows the confirmation note once
+        st.info(f"Fix approved and run. Measuring for {int(config.VERIFY_WAIT_SEC)} s before the verdict…")
     else:
         st.markdown(f"This issue is {pill(status)}. See the Outcome tab for details.", unsafe_allow_html=True)
 
 
 # ---------------- screen 4: outcome ----------------
+
+def around_fix_chart(signal: str, title: str, threshold: float | None, w: dict,
+                     domain: tuple[float, float] | None = None) -> None:
+    """One signal around the fix, with the before/after windows the verdict used shaded."""
+    end = min(w["view_end"], db.now_iso())
+    df = frame(db.history_between(signal, w["view_start"], end))
+    if df.empty:
+        return
+    bands = pd.DataFrame({
+        "window": ["Before the fix", "After the fix"],
+        "start": to_local([w["before_start"], w["after_start"]]).values,
+        "end": to_local([w["before_end"], w["after_end"]]).values,
+    })
+    band = alt.Chart(bands).mark_rect(opacity=.16).encode(
+        x="start:T", x2="end:T",
+        color=alt.Color("window:N", title=None, legend=alt.Legend(orient="top"),
+                        scale=alt.Scale(domain=["Before the fix", "After the fix"], range=[AMBER, GREEN])))
+    y = alt.Y("value:Q", title=title, scale=alt.Scale(domain=list(domain)) if domain else alt.Scale(zero=False))
+    line = alt.Chart(df).mark_line(color=TEAL, strokeWidth=2.5).encode(
+        x=alt.X("time:T", title=None), y=y, tooltip=[alt.Tooltip("time:T", format="%H:%M:%S"), "value:Q"])
+    fix_at = alt.Chart(pd.DataFrame({"t": to_local([w["before_end"]]).values})).mark_rule(
+        color=INK, strokeWidth=2).encode(x="t:T")
+    layers = [band, line, fix_at]
+    if threshold is not None:
+        layers.append(alt.Chart(pd.DataFrame({"y": [threshold]})).mark_rule(
+            color=RED, strokeDash=[4, 3]).encode(y="y:Q"))
+    st.altair_chart(alt.layer(*layers).properties(height=210), width="stretch")
+
 
 @st.fragment(run_every=REFRESH)
 def outcome():
@@ -390,6 +571,7 @@ def outcome():
     if not issue:
         st.write("No issue selected yet.")
         return
+    progress(issue)
     vers = db.list_verifications(issue_id=issue["id"])
     if issue["status"] == "approved" and not vers:
         st.info(f"Measuring the result. The verdict appears about {int(config.VERIFY_WAIT_SEC)} s after the fix.")
@@ -397,36 +579,43 @@ def outcome():
         st.write("No fix has been run for this issue yet.")
     if vers:
         v = vers[0]
-        st.markdown(f"### Verdict: {pill(v['verdict'])}", unsafe_allow_html=True)
-        st.write(v["after"].get("reason", ""))
+        title = {"improved": "Improved", "unresolved": "Not fixed", "inconclusive": "Inconclusive"}.get(
+            v["verdict"], v["verdict"].capitalize())
+        st.markdown(f"<div class='verdict {v['verdict']}'><p class='v-title'>{title}</p>"
+                    f"<p class='v-reason'>{html.escape(v['after'].get('reason', ''))}</p></div>",
+                    unsafe_allow_html=True)
+        rows = ui_model.compare_rows(v["before"], v["after"])
+        if rows:
+            cols = st.columns(len(rows))
+            for col, r in zip(cols, rows):
+                col.metric(r["label"], f"{r['before']:g} → {r['after']:g}{r['unit']}",
+                           delta=f"{r['change']:+g}{r['unit']}",
+                           delta_color="inverse" if r["lower_is_better"] else "normal")
         out = (issue.get("ai_summary") or {}).get("outcome")
         if out:
             st.markdown(f"> {out['text']}")
             st.caption(f"Summary by {SOURCE_LABEL.get(out['source'], out['source'])}. "
                        "The verdict itself is calculated from the measurements, not by AI.")
-        rows = []
-        for key, label, unit in [("ram_pct", "Memory", "%"),
-                                 ("app_response_sec", f"{config.SIM_APP_NAME} response (sim.)", " s"),
-                                 ("cpu_pct", "CPU", "%"), ("disk_free_pct", "Free disk", "%")]:
-            b, a = v["before"].get(key), v["after"].get(key)
-            if b is not None and a is not None:
-                rows.append({"Signal": label, "Before": f"{b:g}{unit}", "After": f"{a:g}{unit}",
-                             "Change": f"{a - b:+.2f}{unit}"})
-        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
 
-    # memory around the fix
     acts = [a for a in db.list_actions(issue_id=issue["id"]) if a["result"].startswith("executed")]
-    df = history_df("memory_usage", minutes=10)
-    if not df.empty:
-        chart = alt.Chart(df).mark_line(color=TEAL, strokeWidth=2).encode(
-            x=alt.X("time:T", title=None), y=alt.Y("value:Q", title="Memory %", scale=alt.Scale(domain=[0, 100])))
-        layers = [chart, alt.Chart(pd.DataFrame({"y": [config.RAM_WARN_PCT]})).mark_rule(
-            color=RED, strokeDash=[4, 3]).encode(y="y:Q")]
-        if acts:
-            t = pd.to_datetime(acts[0]["ts"], utc=True).tz_convert(None)
-            layers.append(alt.Chart(pd.DataFrame({"t": [t]})).mark_rule(color=INK, strokeWidth=2).encode(x="t:T"))
-        st.altair_chart(alt.layer(*layers).properties(height=220), width="stretch")
-        st.caption("Memory over the last 10 minutes. Dashed red: warning threshold. Solid line: when the fix ran.")
+    if acts:
+        w = ui_model.verify_windows(acts[0]["ts"])
+        around_fix_chart("memory_usage", "Memory %", config.RAM_WARN_PCT, w, domain=(0, 100))
+        if config.SIMULATE_APP:
+            around_fix_chart("app_response_time", f"{config.SIM_APP_NAME} response (s, simulated)",
+                             config.APP_SLOW_SEC, w)
+        st.caption("Shaded: the readings the verdict compares (before the fix, and after it settled). "
+                   "Dark line: when the fix ran. Dashed red: warning threshold.")
+    else:
+        df = history_df("memory_usage", minutes=10)
+        if not df.empty:
+            chart = alt.Chart(df).mark_line(color=TEAL, strokeWidth=2).encode(
+                x=alt.X("time:T", title=None),
+                y=alt.Y("value:Q", title="Memory %", scale=alt.Scale(domain=[0, 100])))
+            rule = alt.Chart(pd.DataFrame({"y": [config.RAM_WARN_PCT]})).mark_rule(
+                color=RED, strokeDash=[4, 3]).encode(y="y:Q")
+            st.altair_chart(alt.layer(chart, rule).properties(height=200), width="stretch")
+            st.caption("Memory over the last 10 minutes. Dashed red: warning threshold.")
 
     st.markdown("**Audit log**")
     log = db.list_actions(since_minutes=240)
@@ -576,7 +765,7 @@ with st.sidebar:
         elif monitor.last_tick_ts:
             st.caption(f"Last reading: {local_time(monitor.last_tick_ts)}")
     else:
-        st.write(f"Monitor: running in the DEX Pulse {agent.owner_role()}")
+        st.write(f"Monitor: running in {agent.monitor_location()}")
     if config.DEMO_MODE:
         with st.expander("Demo readiness", expanded=False):
             ai_ready = ai_status["backend"] != "rules" and ai_status["ok"] is not False
@@ -584,7 +773,7 @@ with st.sidebar:
             checks = [
                 ("Python dependencies", True, "Installed"),
                 ("Monitor", monitor_ok, ("Running" if monitor.running else "Stopped") if owns_monitor
-                 else f"Running in the {agent.owner_role()}"),
+                 else f"Running in {agent.monitor_location()}"),
                 ("Database", config.DB_PATH.parent.exists(), str(config.DB_PATH)),
                 ("AI backend", ai_ready, ai_status["label"]),
             ]

@@ -332,6 +332,17 @@ def values_since(signal_type: str, since_iso: str) -> list[float]:
     return [r["value"] for r in rows]
 
 
+def history_between(signal_type: str, start_iso: str, end_iso: str) -> list[dict]:
+    """Readings ({ts, value}) of one signal with start <= ts < end, oldest first (for charts)."""
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT ts, value FROM metrics WHERE signal_type = ? AND ts >= ? AND ts < ? AND value IS NOT NULL "
+            "ORDER BY id",
+            (signal_type, start_iso, end_iso),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
 def values_between(signal_type: str, start_iso: str, end_iso: str) -> list[float]:
     """Non-null values of one signal with start <= ts < end, oldest first."""
     with connect() as conn:

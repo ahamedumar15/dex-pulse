@@ -431,6 +431,7 @@ def recommend(issue: dict) -> dict:
             rec = _rules_recommend(issue)
             rec["source"] = "rules"
             rec["ai_error"] = str(exc)[:300]
+            rec["ai_reason"] = failure_reason(exc)  # short and safe to show on screen
             return validate(rec)
     rec = _rules_recommend(issue)
     rec["source"] = "rules"

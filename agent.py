@@ -46,14 +46,20 @@ def _acquire_lock() -> bool:
 ROLES = ("dashboard", "desktop app", "terminal agent")
 
 
-def owner_role() -> str:
+def owner_role() -> str | None:
     """Which DEX Pulse process holds the monitor, e.g. 'terminal agent' (from the shared db)."""
     try:
         state = db.get_state("monitor_owner") or {}
     except Exception:
         state = {}
     role = state.get("role")
-    return role if role in ROLES else "another DEX Pulse window"
+    return role if role in ROLES else None
+
+
+def monitor_location() -> str:
+    """Where monitoring runs, ready for a sentence: 'the DEX Pulse terminal agent'."""
+    role = owner_role()
+    return f"the DEX Pulse {role}" if role else "another DEX Pulse window"
 
 
 def start(extra_listeners=(), role: str = "terminal agent") -> tuple[Monitor, bool]:
@@ -68,7 +74,7 @@ def start(extra_listeners=(), role: str = "terminal agent") -> tuple[Monitor, bo
     db.init_db()
     m = get_monitor()
     if not _acquire_lock():
-        log.info("Monitoring already runs in the %s; this one only reads the data", owner_role())
+        log.info("Monitoring already runs in %s; this one only reads the data", monitor_location())
         return m, False
     try:
         db.set_state("monitor_owner", {"role": role if role in ROLES else "terminal agent"})

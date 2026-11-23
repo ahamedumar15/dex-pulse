@@ -26,7 +26,7 @@ def main() -> None:
 
     m, owner = agent.start(extra_listeners=[print_reading], role="terminal agent")
     if not owner:
-        print(f"DEX Pulse is already monitoring in the {agent.owner_role()}. Exiting.")
+        print(f"DEX Pulse is already monitoring in {agent.monitor_location()}. Exiting.")
         return
     mode = "  [DEMO MODE]" if config.DEMO_MODE else ""
     print(f"DEX Pulse running on {config.DEVICE_ID} (AI: {ai.status()['label']}).{mode} Ctrl+C to stop.")

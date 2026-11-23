@@ -84,6 +84,8 @@ def list_issues(since_minutes: int = 120) -> list[dict]:
             "explanation": rec.get("explanation"), "outcome": outcome.get("text"),
             "cleared_reason": i["evidence"].get("cleared_reason"),
             "timing": (i.get("ai_summary") or {}).get("timing"),
+            # set while the same fix, already run for another issue, is being verified
+            "rechecking_after_fix_for": actions.covered_by(i),
         })
     return out
 
@@ -123,6 +125,10 @@ def propose_fix(issue_id: int) -> dict:
         return {"error": f"issue {issue_id} not found"}
     if issue["status"] not in ("open", "deferred"):
         return {"error": f"issue {issue_id} is {issue['status']}; nothing to approve"}
+    cover = actions.covered_by(issue)
+    if cover:
+        return {"error": f"issue {issue_id} is being re-checked after the same fix ran for issue {cover}; "
+                         "nothing to approve"}
     rec = (issue.get("ai_summary") or {}).get("recommendation") or actions.propose(int(issue_id))
     prepared = _prepared.get()
     if prepared is not None and issue["id"] not in prepared:
@@ -231,7 +237,8 @@ def _answer_cli(question: str, history: list[dict]) -> str:
     bundle = context_bundle()
     lower = question.lower()
     if any(w in lower for w in ("fix it", "fix this", "do it", "end it", "prepare")):
-        waiting = [i for i in bundle["issues"] if i["status"] in ("open", "deferred")]
+        waiting = [i for i in bundle["issues"] if i["status"] in ("open", "deferred")
+                   and not i.get("rechecking_after_fix_for")]
         if waiting:
             bundle["prepared_fix"] = propose_fix(waiting[0]["id"])
     prompt = (f"Device data (JSON, from DEX Pulse tools):\n{json.dumps(bundle, default=str)}\n\n"
@@ -270,7 +277,8 @@ def _answer_rules(question: str, history: list[dict]) -> str:
         return "I don't have any readings yet. Monitoring starts within a few seconds of opening DEX Pulse."
 
     if _has(q, "fix it", "fix this", "do it", "end it", "kill", "prepare"):
-        waiting = [i for i in open_issues if i["status"] in ("open", "deferred")]
+        waiting = [i for i in open_issues if i["status"] in ("open", "deferred")
+                   and not i.get("rechecking_after_fix_for")]
         if not waiting:
             return "There is nothing waiting for a fix right now."
         p = propose_fix(waiting[0]["id"])

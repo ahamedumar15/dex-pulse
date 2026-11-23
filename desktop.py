@@ -265,7 +265,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)-12s %(message)s", datefmt="%H:%M:%S")
     _monitor, owner = agent.start(role="desktop app")
     print(f"DEX Pulse desktop assistant on {config.DEVICE_ID} (AI: {ai.status()['label']}). "
-          + ("Monitoring here." if owner else f"Monitoring already runs in the {agent.owner_role()}."))
+          + ("Monitoring here." if owner else f"Monitoring already runs in {agent.monitor_location()}."))
     print("Click the bot button to open or close the chat. Right-click it to quit.")
     app = build()
     app._monitor, app._owns_monitor = _monitor, owner
