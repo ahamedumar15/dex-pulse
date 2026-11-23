@@ -363,8 +363,11 @@ def _answer(question: str, history: list[dict]) -> dict:
     if backend != "rules":
         try:
             fn = _answer_api if backend in ("api_key", "wif") else _answer_cli
-            return {"text": fn(question, history), "source": backend}
+            text = fn(question, history)
+            ai.record_call(backend)
+            return {"text": text, "source": backend}
         except Exception as exc:
+            ai.record_call(backend, exc)
             log.warning("Chat via %s failed, using rules: %s", backend, exc)
             return {"text": _answer_rules(question, history), "source": "rules", "error": str(exc)[:200]}
     return {"text": _answer_rules(question, history), "source": "rules"}

@@ -24,12 +24,12 @@ def main() -> None:
         print(f"  RAM {v['memory_usage']:5.1f}%  CPU {v['cpu_usage']:5.1f}%  {app}"
               f"latency {v['network_latency']} ms  disk free {v['disk_free']}%")
 
-    m, owner = agent.start(extra_listeners=[print_reading])
+    m, owner = agent.start(extra_listeners=[print_reading], role="terminal agent")
     if not owner:
-        print("DEX Pulse is already monitoring in another window (dashboard or desktop app). Exiting.")
+        print(f"DEX Pulse is already monitoring in the {agent.owner_role()}. Exiting.")
         return
     mode = "  [DEMO MODE]" if config.DEMO_MODE else ""
-    print(f"DEX Pulse running on {config.DEVICE_ID} (AI backend: {ai.backend_name()}).{mode} Ctrl+C to stop.")
+    print(f"DEX Pulse running on {config.DEVICE_ID} (AI: {ai.status()['label']}).{mode} Ctrl+C to stop.")
     print("Use `python act.py list` / `show N` / `approve N` in another terminal.")
     try:
         while True:

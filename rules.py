@@ -140,6 +140,10 @@ def _raise_or_refresh(issue_type: str, severity: str, evidence: dict) -> int:
         issue_id = db.create_issue(issue_type, severity, evidence)
         log.info("New issue #%s %s (%s): %s", issue_id, issue_type, severity, evidence["summary"])
         return issue_id
+    if existing["status"] == "approved":
+        # A fix was approved on this evidence and is being verified: keep it as it was.
+        # (The verdict compares measured before/after readings; it never reads evidence.)
+        return existing["id"]
     changes = {"evidence": evidence}
     if severity == "critical" and existing["severity"] != "critical":
         changes["severity"] = "critical"

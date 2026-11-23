@@ -43,19 +43,37 @@ def _acquire_lock() -> bool:
     return True
 
 
-def start(extra_listeners=()) -> tuple[Monitor, bool]:
+ROLES = ("dashboard", "desktop app", "terminal agent")
+
+
+def owner_role() -> str:
+    """Which DEX Pulse process holds the monitor, e.g. 'terminal agent' (from the shared db)."""
+    try:
+        state = db.get_state("monitor_owner") or {}
+    except Exception:
+        state = {}
+    role = state.get("role")
+    return role if role in ROLES else "another DEX Pulse window"
+
+
+def start(extra_listeners=(), role: str = "terminal agent") -> tuple[Monitor, bool]:
     """Start monitoring here unless another DEX Pulse process already does.
 
     Returns (monitor, owner). When owner is False the monitor is not started in this
-    process; another one is taking readings into the same database.
+    process; another one is taking readings into the same database. `role` names this
+    process so the others can say where monitoring runs.
     """
     global _owner_monitor, _shutdown_registered
     preflight.require_ready()
     db.init_db()
     m = get_monitor()
     if not _acquire_lock():
-        log.info("Monitoring already runs in another DEX Pulse process; this one only reads the data")
+        log.info("Monitoring already runs in the %s; this one only reads the data", owner_role())
         return m, False
+    try:
+        db.set_state("monitor_owner", {"role": role if role in ROLES else "terminal agent"})
+    except Exception as exc:  # the label is cosmetic; never block monitoring on it
+        log.warning("Could not record the monitor owner: %s", exc)
     for fn in extra_listeners:
         m.add_listener(fn)
     m.add_listener(verify.recover_stale)   # finish verifications lost when a process exited

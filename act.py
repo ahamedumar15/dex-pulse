@@ -81,7 +81,7 @@ def main():
         print(__doc__)
         return
     cmd, arg = sys.argv[1], (int(sys.argv[2]) if len(sys.argv) > 2 else None)
-    print(f"[AI backend: {ai.backend_name()}]")
+    print(f"[AI: {ai.status()['label']}]")
     if cmd == "list":
         cmd_list()
     elif cmd == "show":

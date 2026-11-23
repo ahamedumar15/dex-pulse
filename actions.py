@@ -44,6 +44,11 @@ ROLLBACK = {
 
 # ---------------- helpers ----------------
 
+def _count(n: int, word: str, plural: str | None = None) -> str:
+    """'1 process', '2 processes', '3 windows'."""
+    return f"{n} {word if n == 1 else (plural or word + 's')}"
+
+
 def _matching_processes(name: str) -> list[psutil.Process]:
     """Running processes whose readable name matches (e.g. 'leaky.py')."""
     found = []
@@ -101,13 +106,14 @@ def dry_run(action: str, target: str | None) -> dict:
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 pass
         details = {"pids": [p.pid for p in procs], "memory_mb": round(mem_mb)}
+        n_procs = _count(len(procs), "process", "processes")
         if action == "end_process":
             preview.update(allowed=True, details=details,
-                           will=f"End {target} ({len(procs)} process, about {mem_mb:.0f} MB of memory).")
+                           will=f"End {target} ({n_procs}, about {mem_mb:.0f} MB of memory).")
             preview["warnings"].append(f"Any unsaved work in {target} will be lost.")
         else:
             preview.update(allowed=True, details=details,
-                           will=f"Ask {target} to close normally, like clicking X ({len(procs)} process, "
+                           will=f"Ask {target} to close normally, like clicking X ({n_procs}, "
                                 f"about {mem_mb:.0f} MB of memory). It is never forced.")
             preview["warnings"].append(f"{target} may ask you to save your work first; "
                                        "if you cancel, it stays open.")
@@ -152,18 +158,20 @@ def _close_gracefully(target: str) -> str:
         asked = winapi.post_close_to_windows({p.pid for p in procs})
         if not asked:
             return f"{target} has no open window to close; nothing was done"
-        how = f"asked {asked} window(s) of {target} to close"
+        how = f"asked {_count(asked, 'window')} of {target} to close"
     else:
         for p in procs:
             try:
                 p.terminate()  # SIGTERM: the app's normal shutdown path
             except psutil.NoSuchProcess:
                 pass
-        how = f"asked {len(procs)} process(es) of {target} to quit"
+        how = f"asked {_count(len(procs), 'process', 'processes')} of {target} to quit"
     _gone, alive = psutil.wait_procs(procs, timeout=config.CLOSE_WAIT_SEC)
     if alive:
-        return f"{how}; {len(alive)} of {len(procs)} process(es) still running (not forced)"
-    return f"{how}; all {len(procs)} process(es) exited"
+        return f"{how}; {len(alive)} of {_count(len(procs), 'process', 'processes')} still running (not forced)"
+    if len(procs) == 1:
+        return f"{how}; it exited"
+    return f"{how}; all {len(procs)} processes exited"
 
 
 def _execute(action: str, target: str | None) -> str:
@@ -174,7 +182,7 @@ def _execute(action: str, target: str | None) -> str:
         _gone, alive = psutil.wait_procs(procs, timeout=5)
         for p in alive:
             p.kill()
-        return f"ended {len(procs)} process(es) named {target}"
+        return f"ended {_count(len(procs), 'process', 'processes')} named {target}"
     if action == "close_app":
         return _close_gracefully(target)
     if action == "empty_recycle_bin":

@@ -92,6 +92,62 @@ def _wif_configured() -> bool:
         "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID", "ANTHROPIC_SERVICE_ACCOUNT_ID"))
 
 
+# ---------------- health of the AI backend ----------------
+# The last call's outcome is shared through the database, so the dashboard and desktop
+# app show the truth even when the agent process made the call. Only a short reason is
+# stored, never the error text (it can name the account or echo request details).
+
+BACKEND_LABEL = {"claude_cli": "Claude (via Claude Code)", "wif": "Claude API", "api_key": "Claude API",
+                 "rules": "Rule-based fallback"}
+_FAILURE_REASON = {
+    "RateLimitError": "rate limited", "AuthenticationError": "key rejected",
+    "PermissionDeniedError": "access denied", "APITimeoutError": "timed out", "TimeoutExpired": "timed out",
+    "APIConnectionError": "no connection", "InternalServerError": "service error",
+    "OverloadedError": "service busy",
+}
+
+
+def failure_reason(exc: BaseException) -> str:
+    """A short, secret-free reason for an AI failure, e.g. 'rate limited'."""
+    for cls in type(exc).__mro__:
+        if cls.__name__ in _FAILURE_REASON:
+            return _FAILURE_REASON[cls.__name__]
+    return "error"
+
+
+def record_call(backend: str, exc: BaseException | None = None) -> None:
+    """Remember whether the last Claude call worked. Never raises."""
+    try:
+        import db  # local import: db is not needed for the rules-only path
+        db.set_state("ai_status", {"backend": backend, "ok": exc is None,
+                                   "reason": None if exc is None else failure_reason(exc)})
+    except Exception as err:  # a status write must never break a recommendation
+        log.debug("Could not record AI status: %s", err)
+
+
+def status() -> dict:
+    """The configured backend and how its last call went.
+
+    {"backend", "label", "ok": True | False | None (no call yet or rules), "reason", "ts"}
+    """
+    backend = backend_name()
+    result = {"backend": backend, "label": BACKEND_LABEL.get(backend, backend), "ok": None,
+              "reason": None, "ts": None}
+    if backend == "rules":
+        return result
+    try:
+        import db
+        last = db.get_state("ai_status")
+    except Exception:
+        last = None
+    if last and last.get("backend") == backend:
+        result.update(ok=bool(last.get("ok")), reason=last.get("reason"), ts=last.get("ts"))
+        if not result["ok"]:
+            result["label"] = (f"{result['label']} unavailable ({result['reason']}), "
+                               "using rule-based fallback")
+    return result
+
+
 def _api_key_configured() -> bool:
     return bool(os.environ.get("ANTHROPIC_API_KEY"))
 
@@ -365,10 +421,12 @@ def recommend(issue: dict) -> dict:
     if backend != "rules":
         try:
             raw = _ask(recommend_system(), json.dumps(payload), recommend_schema())
+            record_call(backend)
             rec = _parse_json(raw)
             rec["source"] = backend
             return validate(rec)
         except Exception as exc:
+            record_call(backend, exc)
             log.warning("AI recommend failed (%s), using rules: %s", backend, exc)
             rec = _rules_recommend(issue)
             rec["source"] = "rules"
@@ -387,8 +445,10 @@ def summarise_outcome(issue: dict, verification: dict) -> dict:
     if backend != "rules":
         try:
             text = _ask(OUTCOME_SYSTEM, json.dumps(payload))
+            record_call(backend)
             return {"text": str(text).strip(), "source": backend}
         except Exception as exc:
+            record_call(backend, exc)
             log.warning("AI summary failed (%s), using template: %s", backend, exc)
     b, a, v = verification["before"], verification["after"], verification["verdict"]
     parts = []

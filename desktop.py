@@ -146,7 +146,7 @@ class ChatApi:
         self._app = app
 
     def hello(self) -> dict:
-        return {"backend": SOURCE_LABEL.get(ai.backend_name(), ai.backend_name()),
+        return {"backend": ai.status()["label"],
                 "waiting": len(actions.fixes_waiting()),
                 "history": [self._for_page(m) for m in self._app._history]}
 
@@ -263,9 +263,9 @@ def build(app: Desktop | None = None) -> Desktop:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)-12s %(message)s", datefmt="%H:%M:%S")
-    _monitor, owner = agent.start()
-    print(f"DEX Pulse desktop assistant on {config.DEVICE_ID} (AI: {ai.backend_name()}). "
-          + ("Monitoring here." if owner else "Monitoring already runs in the dashboard."))
+    _monitor, owner = agent.start(role="desktop app")
+    print(f"DEX Pulse desktop assistant on {config.DEVICE_ID} (AI: {ai.status()['label']}). "
+          + ("Monitoring here." if owner else f"Monitoring already runs in the {agent.owner_role()}."))
     print("Click the bot button to open or close the chat. Right-click it to quit.")
     app = build()
     app._monitor, app._owns_monitor = _monitor, owner

@@ -5,6 +5,7 @@
 Starts the background monitor (readings + rules + AI proposals) unless the desktop
 app (desktop.py) already runs it, then shows five screens: Overview, Investigation, Recommended fix, Outcome, and Friction Replay.
 """
+import html
 from datetime import datetime, timezone
 
 import altair as alt
@@ -84,7 +85,7 @@ html, body, [class*="css"], .stMarkdown, .stButton button, input, textarea {{
 
 @st.cache_resource
 def start_agent():
-    return agent.start()  # (monitor, owner): the desktop app may already be monitoring
+    return agent.start(role="dashboard")  # (monitor, owner): another window may already be monitoring
 
 
 monitor, owns_monitor = start_agent()
@@ -563,7 +564,11 @@ with st.sidebar:
         st.warning("**Demo mode** (DEX_DEMO=1): simulated signals and demo controls are on.",
                    icon=":material/science:")
     st.caption(f"Device {config.DEVICE_ID}")
-    st.write(f"AI: {SOURCE_LABEL.get(ai.backend_name(), ai.backend_name())}")
+    ai_status = ai.status()
+    if ai_status["ok"] is False:
+        st.warning(f"AI: {ai_status['label']}.", icon=":material/cloud_off:")
+    else:
+        st.write(f"AI: {ai_status['label']}")
     if owns_monitor:
         st.write(f"Monitor: {'running' if monitor.running else 'stopped'}, every {config.SAMPLE_INTERVAL_SEC:g} s")
         if monitor.last_error:
@@ -571,23 +576,27 @@ with st.sidebar:
         elif monitor.last_tick_ts:
             st.caption(f"Last reading: {local_time(monitor.last_tick_ts)}")
     else:
-        st.write("Monitor: running in the DEX Pulse desktop app")
+        st.write(f"Monitor: running in the DEX Pulse {agent.owner_role()}")
     if config.DEMO_MODE:
         with st.expander("Demo readiness", expanded=False):
-            backend = ai.backend_name()
-            ai_ready = backend != "rules"
+            ai_ready = ai_status["backend"] != "rules" and ai_status["ok"] is not False
+            monitor_ok = monitor.running or not owns_monitor
             checks = [
                 ("Python dependencies", True, "Installed"),
-                ("Monitor", monitor.running, "Running" if monitor.running else "Stopped"),
+                ("Monitor", monitor_ok, ("Running" if monitor.running else "Stopped") if owns_monitor
+                 else f"Running in the {agent.owner_role()}"),
                 ("Database", config.DB_PATH.parent.exists(), str(config.DB_PATH)),
-                ("AI backend", ai_ready, SOURCE_LABEL.get(backend, backend)),
+                ("AI backend", ai_ready, ai_status["label"]),
             ]
             for label, ready, detail in checks:
                 icon = "✅" if ready else "⚠️"
                 st.markdown(f"{icon} **{label}**: {detail}")
-            if not ai_ready:
+            if ai_status["backend"] == "rules":
                 st.caption("The app still works with deterministic rule-based explanations. "
                            "Add ANTHROPIC_API_KEY to .env and restart Streamlit for Claude.")
+            elif not ai_ready:
+                st.caption("The last Claude call failed, so the app is using rule-based explanations. "
+                           "Check the key and its workspace limits in the Anthropic Console.")
             st.markdown("**Guided demo**")
             st.caption("1. Keep this dashboard running. 2. In a second terminal, start the leak. "
                        "3. Wait for an issue, preview the fix, then approve it.")
@@ -701,7 +710,7 @@ def chat_panel():
         # horizontal container (not st.columns) so the header stays one row on phones
         with st.container(key="chat_head", horizontal=True, vertical_alignment="center", gap="small"):
             st.markdown("<p class='chat-title'>DEX Pulse assistant</p>"
-                        f"<p class='chat-sub'>{SOURCE_LABEL.get(ai.backend_name(), ai.backend_name())} · "
+                        f"<p class='chat-sub'>{html.escape(ai.status()['label'])} · "
                         "measured data only</p>", unsafe_allow_html=True, width="stretch")
             if st.button("Clear", type="tertiary", icon=":material/delete_sweep:", key="chat_clear",
                          help="Start a new conversation", disabled=not msgs):

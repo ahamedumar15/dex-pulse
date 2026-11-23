@@ -64,6 +64,14 @@ CREATE TABLE IF NOT EXISTS verifications (
     after_json  TEXT,
     verdict     TEXT NOT NULL
 );
+
+-- Small shared status values (e.g. last AI call outcome, which process monitors).
+-- CREATE IF NOT EXISTS doubles as the migration for databases made before it existed.
+CREATE TABLE IF NOT EXISTS app_state (
+    key   TEXT PRIMARY KEY,
+    value TEXT,
+    ts    TEXT NOT NULL
+);
 """
 
 
@@ -113,6 +121,29 @@ def reset_db() -> None:
     with connect() as conn:
         for table in ("metrics", "feedback", "issues", "actions", "verifications"):
             conn.execute(f"DELETE FROM {table}")
+
+
+# ---------- shared status values ----------
+
+def set_state(key: str, value: dict) -> None:
+    """Store a small JSON status value shared by the agent, dashboard and desktop app."""
+    with connect() as conn:
+        conn.execute("INSERT INTO app_state (key, value, ts) VALUES (?, ?, ?) "
+                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value, ts = excluded.ts",
+                     (key, json.dumps(value), now_iso()))
+
+
+def get_state(key: str) -> dict | None:
+    """The stored value plus its 'ts', or None if never set."""
+    with connect() as conn:
+        row = conn.execute("SELECT value, ts FROM app_state WHERE key = ?", (key,)).fetchone()
+    if row is None:
+        return None
+    try:
+        value = json.loads(row["value"]) or {}
+    except (TypeError, ValueError):
+        return None
+    return {**value, "ts": row["ts"]}
 
 
 # ---------- metrics ----------

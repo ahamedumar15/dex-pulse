@@ -94,7 +94,8 @@ class CloseAppTests(unittest.TestCase):
             self.assertIn("never forced", preview["will"])
             time.sleep(2)  # let tkinter show its window
             result = actions._execute("close_app", "dex_close_me.py")
-        self.assertIn("window(s) of dex_close_me.py to close", result)
+        self.assertRegex(result, r"asked \d+ windows? of dex_close_me\.py to close")
+        self.assertNotIn("(s)", result)
         self.assertIn("exited", result)
         self.assertIsNotNone(proc.wait(5))
 
